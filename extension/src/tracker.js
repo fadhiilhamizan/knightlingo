@@ -5,6 +5,11 @@ import { Chess } from 'chess.js';
 const RESYNC_AFTER = 4;
 /** A cold start reads a whole position off the board, so it waits for one more identical frame. */
 const COLD_START_FRAMES = 3;
+/**
+ * A new game is confirmed only after its first board has held still about two seconds: a PvP match
+ * first draws the board White-side-down and only then turns it to the player's colour.
+ */
+const NEW_GAME_FRAMES = 5;
 /** How much lower, in rows on average, one army must sit before it counts as the bottom side. */
 const MIN_SIDE_LEAD = 1;
 const START = new Chess().fen();
@@ -37,7 +42,8 @@ export class GameTracker {
     }
     // Starting or rebuilding a game needs every square; a partial read only follows legal moves.
     if (!observation.certain()) { this.lastEvent = 'uncertain-no-start'; return false; }
-    // A new game may begin with either the initial board or Oscar's first white move.
+    // A new game may begin with either the initial board or the opponent's first white move.
+    if (this.stableCount < NEW_GAME_FRAMES && isOpening(observation)) { this.lastEvent = 'new-game-settling'; return false; }
     for (const direction of [true, false]) {
       const observed = observation.placement(direction);
       const start = new Chess();
@@ -71,6 +77,22 @@ export class GameTracker {
   terminal() { return !!this.board && this.board.moves().length === 0; }
   myTurn() { return !!this.board && this.board.turn() === (this.whiteBottom ? 'w' : 'b'); }
   sideName() { return this.whiteBottom ? 'White' : 'Black'; }
+}
+
+/** True when the board shows the initial position, or it after one white move, either way up. */
+function isOpening(observation) {
+  for (const direction of [true, false]) {
+    const observed = observation.placement(direction);
+    const start = new Chess();
+    if (placement(start.fen()) === observed) return true;
+    for (const move of start.moves({ verbose: true })) {
+      start.move(move);
+      const hit = placement(start.fen()) === observed;
+      start.undo();
+      if (hit) return true;
+    }
+  }
+  return false;
 }
 
 /**

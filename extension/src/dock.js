@@ -28,6 +28,8 @@ button:focus-visible { outline: 2px solid #1cb0f6; outline-offset: 2px; }
 .tip.on { background: #58cc02; color: #fff; }
 .auto { font-size: 14px; }
 .auto.on { background: #1cb0f6; border-color: #1cb0f6; color: #fff; }
+.learn { font-size: 18px; color: #ce82ff; border-color: #ce82ff; }
+.learn.on { background: #ce82ff; color: #fff; }
 .capture { font-size: 16px; color: #ffc800; border-color: #ffc800; }
 .capture[hidden] { display: none; }
 .status { width: 150px; margin-left: 2px; cursor: pointer; text-shadow: 0 1px 4px rgba(0, 0, 0, .6); }
@@ -39,13 +41,14 @@ button:focus-visible { outline: 2px solid #1cb0f6; outline-offset: 2px; }
 .expanded .detail { white-space: pre-line; }
 `;
 
-export function createDock({ onTip, onAuto, onExpand, onCapture }) {
+export function createDock({ onTip, onAuto, onLearn, onReview, onExpand, onCapture }) {
   const host = document.createElement('chess-tip-dock');
   const root = host.attachShadow({ mode: 'closed' });
   root.innerHTML = `<style>${CSS}</style>
     <div class="dock" hidden>
       <button class="tip" aria-label="Tip" aria-pressed="false" title="Tip · long-press to hide">♞</button>
       <button class="auto" aria-label="Start Auto-play" title="Auto-play">▶&#xFE0E;</button>
+      <button class="learn" aria-label="Mode belajar" aria-pressed="false" title="Mode belajar: tebak dulu, langkahmu dinilai · tekan lama untuk ulasan">🎓&#xFE0E;</button>
       <button class="capture" aria-label="Save a debug capture" title="Debug: save this frame (Alt+Shift+S)" hidden>📷&#xFE0E;</button>
       <div class="status" role="status" title="Tap for details">
         <div class="label"><span class="dot">●</span><span class="text">Open a chess match</span></div>
@@ -57,6 +60,7 @@ export function createDock({ onTip, onAuto, onExpand, onCapture }) {
   const tip = root.querySelector('.tip');
   const auto = root.querySelector('.auto');
   const capture = root.querySelector('.capture');
+  const learn = root.querySelector('.learn');
   const status = root.querySelector('.status');
   const dot = root.querySelector('.dot');
   const text = root.querySelector('.text');
@@ -88,6 +92,8 @@ export function createDock({ onTip, onAuto, onExpand, onCapture }) {
     suppressClick = false;
     if (event.composedPath()[0] === tip) {
       holdTimer = setTimeout(() => { suppressClick = true; setWanted(false); }, 700);
+    } else if (event.composedPath()[0] === learn) {
+      holdTimer = setTimeout(() => { suppressClick = true; onReview(); }, 700);
     }
   });
   dock.addEventListener('pointermove', (event) => {
@@ -116,6 +122,7 @@ export function createDock({ onTip, onAuto, onExpand, onCapture }) {
   tip.addEventListener('click', guard(onTip));
   auto.addEventListener('click', guard(onAuto));
   capture.addEventListener('click', guard(onCapture));
+  learn.addEventListener('click', guard(onLearn));
   status.addEventListener('click', guard(onExpand));
 
   function setWanted(value) {
@@ -134,7 +141,9 @@ export function createDock({ onTip, onAuto, onExpand, onCapture }) {
       dock.hidden = !visible;
       if (visible) requestAnimationFrame(place);
     },
-    update({ label, detail: lines, expanded, dot: state, tipOn, autoOn, emphasize }) {
+    update({ label, detail: lines, expanded, dot: state, tipOn, autoOn, learnOn, emphasize }) {
+      learn.classList.toggle('on', !!learnOn);
+      learn.setAttribute('aria-pressed', String(!!learnOn));
       dot.style.color = COLORS[state] || COLORS.subtle;
       if (text.textContent !== label) text.textContent = label;
       const shown = expanded ? lines : lines.split('\n')[0];

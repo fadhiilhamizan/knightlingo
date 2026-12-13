@@ -33,17 +33,22 @@ function reset() {
 
 async function analyze(fen) {
   if (!engine) await start();
-  let variation = '', depth = 0;
+  let variation = '', depth = 0, score = null;
   const info = (text) => {
     if (!text.startsWith('info depth ') || !text.includes(' pv ')) return;
+    // Bound lines are partial results of an aborted window; the next exact line replaces them.
+    if (/ (upper|lower)bound /.test(text)) return;
     depth = Number(text.split(' ')[2]);
     variation = text.slice(text.indexOf(' pv ') + 4);
+    // Score from the side to move: centipawns, or mate in N moves (negative: being mated).
+    const found = / score (cp|mate) (-?\d+)/.exec(text);
+    if (found) score = found[1] === 'cp' ? { cp: Number(found[2]) } : { mate: Number(found[2]) };
   };
   listeners.push(info);
   try {
     engine.postMessage(`position fen ${fen}`);
     const best = await command('go movetime 1000', 'bestmove ', 8000);
-    return { move: best.split(' ')[1], variation, depth };
+    return { move: best.split(' ')[1], variation, depth, score };
   } finally {
     listeners = listeners.filter((l) => l !== info);
   }

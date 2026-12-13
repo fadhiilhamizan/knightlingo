@@ -38,9 +38,10 @@ function observation(fen, whiteBottom, highlight = null) {
   return new Observation(0, 100, 800, cells, 0, -1, new Array(64).fill(false), tint);
 }
 
+/** Feeds the same frame until the tracker confirms it (a new game waits about two seconds). */
 function accept(tracker, seen) {
-  tracker.accept(seen);
-  assert.ok(tracker.accept(seen));
+  for (let i = 0; i < 8; i++) if (tracker.accept(seen)) return;
+  assert.fail(`tracker never confirmed the frame: ${tracker.lastEvent}`);
 }
 
 test('reads the Android black-perspective screenshot after e4', () => {
@@ -51,7 +52,7 @@ test('reads the Android black-perspective screenshot after e4', () => {
   assert.equal(result.placement(false), E4);
   const tracker = new GameTracker();
   assert.equal(tracker.accept(result), false);
-  assert.ok(tracker.accept(result));
+  accept(tracker, result);
   assert.equal(tracker.whiteBottom, false);
   assert.ok(tracker.myTurn());
 });
@@ -135,6 +136,18 @@ test('a fresh tab starts mid-game from the board, taking the turn from the last-
     assert.equal(tracker.fen().split(' ').slice(0, 2).join(' '), board.fen().split(' ').slice(0, 2).join(' '));
     assert.equal(tracker.myTurn(), whiteBottom);
   }
+});
+
+test('a PvP board drawn White-side-down before turning to Black is not trusted too early', () => {
+  const start = new Chess().fen();
+  const tracker = new GameTracker();
+  // Duolingo first shows the default orientation for a moment...
+  for (let i = 0; i < 3; i++) assert.equal(tracker.accept(observation(start, true)), false);
+  assert.equal(tracker.lastEvent, 'new-game-settling');
+  // ...then turns the board to the player's colour, which is what the tracker must settle on.
+  accept(tracker, observation(start, false));
+  assert.equal(tracker.whiteBottom, false);
+  assert.equal(tracker.myTurn(), false);
 });
 
 test('a fresh tab keeps castling rights while king and rook are home, pieces between or not', () => {
