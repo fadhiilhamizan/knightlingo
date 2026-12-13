@@ -7,6 +7,7 @@ import { AutoPlay } from './autoplay.js';
 import { explain } from './movetip.js';
 import { createDock } from './dock.js';
 import { createArrow } from './arrow.js';
+import { createDebug, transparentShare } from './debug.js';
 
 const TAG = '[ChessTip]';
 const STALE_MS = 1500;
@@ -34,13 +35,43 @@ let issue = '';
 let expanded = false;
 let promotionFen = null;
 let timer = 0;
+let lastObservation = null;
+let frameTransparent = 0;
+let lastSignature = '';
+let lastSide = null;
+let troubleSince = -1;
 
 const dock = createDock({
   onTip: () => setTip(!tipOn),
   onAuto: () => toggleAuto(),
   onExpand: () => { expanded = !expanded; render(); },
+  onCapture: () => debug.capture('manual'),
 });
 const arrow = createArrow();
+const debug = createDebug({
+  boardCanvas: () => boardCanvas(),
+  onChange: (on) => { dock.setDebug(on); render(); },
+  state: () => ({
+    vision: {
+      lastIssue: vision.lastIssue,
+      bounds: vision.previousBounds,
+      observation: lastObservation && {
+        left: lastObservation.left, top: lastObservation.top, size: lastObservation.size,
+        error: lastObservation.error, selectedCell: lastObservation.selectedCell,
+        rows: Array.from({ length: 8 }, (_, r) => lastObservation.cells.slice(r * 8, r * 8 + 8).join('')),
+        uncertain: lastObservation.uncertain.flatMap((u, i) => (u ? [i] : [])),
+        placementWhiteBottom: lastObservation.placement(true),
+        placementBlackBottom: lastObservation.placement(false),
+      },
+      frameTransparent,
+    },
+    tracker: {
+      fen: tracker.fen(), whiteBottom: tracker.whiteBottom, myTurn: tracker.myTurn(),
+      lastEvent: tracker.lastEvent, desync: tracker.desync, stableCount: tracker.stableCount,
+    },
+    content: { reliable, coachStatus, issue, observedFen, tipOn, autoOn: auto.enabled(), saved },
+  }),
+});
 
 function onChessPage() { return location.pathname.startsWith('/chess'); }
 
@@ -64,6 +95,7 @@ function readBoard() {
   let observation;
   try {
     const image = workContext.getImageData(0, 0, work.width, work.height);
+    frameTransparent = transparentShare(image);
     observation = vision.read({
       width: image.width, height: image.height,
       rgb: (x, y) => { const i = (y * image.width + x) * 4; const d = image.data; return (d[i] << 16) | (d[i + 1] << 8) | d[i + 2]; },
@@ -76,7 +108,9 @@ function readBoard() {
   }
   const now = performance.now();
   observedAt = now;
+  lastObservation = observation;
   reliable = tracker.accept(observation);
+  diagnose(observation, now);
   if (!reliable) {
     if (unreadableSince < 0) unreadableSince = now;
     board = null;
@@ -107,6 +141,25 @@ function readBoard() {
   }
   coachStatus = terminal ? 'Game over' : myTurn ? 'Your turn' : 'Opponent’s turn';
   if ((tipOn || auto.enabled()) && myTurn && !terminal) requestAnalysis();
+}
+
+/** Debug mode only: logs state changes and saves a capture when the board stays unconfirmed. */
+function diagnose(observation, now) {
+  if (!debug.enabled()) return;
+  const signature = [reliable, tracker.lastEvent, tracker.whiteBottom, observation ? 'seen' : vision.lastIssue].join('|');
+  if (signature !== lastSignature) {
+    lastSignature = signature;
+    debug.log('state', { reliable, event: tracker.lastEvent, whiteBottom: tracker.whiteBottom,
+      fen: tracker.fen(), issue: observation ? '' : vision.lastIssue, transparent: +frameTransparent.toFixed(2) });
+  }
+  let reason = '';
+  if (frameTransparent > 0.9) reason = 'blank-frame';
+  else if (reliable && lastSide !== null && lastSide !== tracker.whiteBottom) reason = 'side-changed';
+  if (reliable) lastSide = tracker.whiteBottom;
+  if (reliable) troubleSince = -1;
+  else if (troubleSince < 0) troubleSince = now;
+  if (!reason && troubleSince >= 0 && now - troubleSince > 3000) reason = observation ? 'not-confirmed-' + tracker.lastEvent : 'no-board';
+  debug.watch(reason);
 }
 
 function requestAnalysis() {

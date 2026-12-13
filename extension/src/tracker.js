@@ -13,32 +13,34 @@ export class GameTracker {
     this.pending = null;
     this.stableCount = 0;
     this.desync = 0;
+    /** How the last frame was handled, for debug captures. */
+    this.lastEvent = 'none';
     if (savedFen) {
       try { this.board = new Chess(savedFen); } catch { this.board = null; }
     }
   }
 
   accept(observation) {
-    if (!observation) { this.pending = null; this.stableCount = 0; return false; }
+    if (!observation) { this.pending = null; this.stableCount = 0; this.lastEvent = 'no-observation'; return false; }
     const raw = observation.key();
     this.stableCount = raw === this.pending ? this.stableCount + 1 : 1;
     this.pending = raw;
-    if (this.stableCount < 2) return false;
+    if (this.stableCount < 2) { this.lastEvent = 'unstable'; return false; }
     if (this.board) {
-      if (observation.matches(placement(this.board.fen()), this.whiteBottom)) { this.desync = 0; return true; }
+      if (observation.matches(placement(this.board.fen()), this.whiteBottom)) { this.desync = 0; this.lastEvent = 'same'; return true; }
       const matched = findSuccessor(this.board, observation, this.whiteBottom);
-      if (matched) { this.board = new Chess(matched); this.desync = 0; return true; }
+      if (matched) { this.board = new Chess(matched); this.desync = 0; this.lastEvent = 'successor'; return true; }
     }
     // Starting or rebuilding a game needs every square; a partial read only follows legal moves.
-    if (!observation.certain()) return false;
+    if (!observation.certain()) { this.lastEvent = 'uncertain-no-start'; return false; }
     // A new game may begin with either the initial board or Oscar's first white move.
     for (const direction of [true, false]) {
       const observed = observation.placement(direction);
       const start = new Chess();
-      if (placement(start.fen()) === observed) { this.board = start; this.whiteBottom = direction; return true; }
+      if (placement(start.fen()) === observed) { this.board = start; this.whiteBottom = direction; this.lastEvent = 'start'; return true; }
       for (const move of start.moves({ verbose: true })) {
         start.move(move);
-        if (placement(start.fen()) === observed) { this.board = start; this.whiteBottom = direction; return true; }
+        if (placement(start.fen()) === observed) { this.board = start; this.whiteBottom = direction; this.lastEvent = 'start+1'; return true; }
         start.undo();
       }
     }
@@ -46,8 +48,9 @@ export class GameTracker {
     // misread, or an ambiguous path). Rebuild from the stable placement instead of waiting forever.
     if (this.board && ++this.desync >= RESYNC_AFTER) {
       const rebuilt = rebuild(observation.placement(this.whiteBottom), this.whiteBottom);
-      if (rebuilt) { this.board = rebuilt; this.desync = 0; return true; }
+      if (rebuilt) { this.board = rebuilt; this.desync = 0; this.lastEvent = 'rebuild'; return true; }
     }
+    this.lastEvent = this.board ? `desync-${this.desync}` : 'no-history';
     return false;
   }
 

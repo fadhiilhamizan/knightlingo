@@ -6,7 +6,9 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "baseline": "node scripts/baseline.mjs",
+    "import-capture": "node scripts/import-capture.mjs"
   },
   "dependencies": {
     "chess.js": "^1.4.0",

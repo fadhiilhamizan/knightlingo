@@ -169,6 +169,7 @@ export class BoardVision {
     }
     const selected = !selection ? -1
       : Math.round((selection.top - bestStart) / cell) * 8 + Math.round(selection.left / cell);
+    if (!open) this.lastIssue = '';
     return new Observation(bounds.left, bestStart, width, cells, worst, selected, uncertain);
   }
 

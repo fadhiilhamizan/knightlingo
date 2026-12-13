@@ -21,6 +21,19 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   return true;
 });
 
+// Debug captures: saves a frame or report the content script produced into Downloads.
+chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (message.type !== 'debug-save' || message.target) return false;
+  if (!/^knightlingo-captures\/[\w.-]+$/.test(message.filename) || !/^data:application\/json;base64,/.test(message.url)) {
+    respond({ error: 'Rejected debug file' });
+    return false;
+  }
+  chrome.downloads.download({ url: message.url, filename: message.filename, conflictAction: 'uniquify', saveAs: false })
+    .then((id) => respond({ id }))
+    .catch((error) => respond({ error: String(error && error.message || error) }));
+  return true;
+});
+
 chrome.action.onClicked.addListener((tab) => {
   if (tab.id != null) chrome.tabs.sendMessage(tab.id, { type: 'toggle-dock' }).catch(() => {});
 });

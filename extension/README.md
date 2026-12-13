@@ -32,7 +32,23 @@ right. The toolbar icon (or a long press on ♞) hides and shows the dock.
 npm test
 ```
 
-Runs the JS port against the Android test screenshots and scenarios. Drop a PNG of the web board
-canvas at `test/fixtures/web-board.png` (White at the bottom, after 1.e4) to also test the web art.
+Runs the JS port against the Android test screenshots and scenarios, and against the real Duolingo
+web frames in `test/fixtures/web/`.
+
+## Debug captures
+
+Press **Alt+Shift+D** on a Duolingo chess page to turn debug mode on (a 📷 button appears in the
+dock). **Alt+Shift+S** or 📷 saves one JSON file into `Downloads/knightlingo-captures/`: what vision
+and the tracker concluded, plus the board frame exactly as vision reads it and every other large
+canvas on the page, as PNG data URLs. In debug mode the extension also saves a capture by itself when
+the board stays unconfirmed for 3 s, a frame comes back blank, or the detected side flips.
+
+```bash
+npm run import-capture -- ~/Downloads/knightlingo-captures/<capture>.json <fixture-name>
+npm run baseline   # how today's code does on every fixture
+```
+
+Imported fixtures start unverified: check the PNG, correct `placement` and `whiteBottom` in the JSON,
+then set `"verified": true`.
 
 Stockfish is GPLv3; its licence ships in `dist/stockfish/COPYING.txt`.

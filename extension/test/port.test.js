@@ -2,11 +2,10 @@
 // versions read and track boards identically.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { Chess } from 'chess.js';
-import { PNG } from 'pngjs';
 import { BoardVision, Observation, frameFromPixels } from '../src/vision.js';
 import { GameTracker } from '../src/tracker.js';
 import { AutoPlay } from '../src/autoplay.js';
@@ -158,11 +157,3 @@ test('auto-play taps rotated squares and reports its own checkmate', () => {
   assert.ok(auto.waitingForNextGame());
 });
 
-const web = `${root}extension/test/fixtures/web-board.png`;
-test('reads the Duolingo web board canvas', { skip: !existsSync(web) }, () => {
-  const png = PNG.sync.read(readFileSync(web));
-  const detector = vision();
-  const result = detector.read(frameFromPixels(png.width, png.height, png.data, 4));
-  assert.ok(result, detector.lastIssue);
-  assert.equal(result.placement(true), E4);
-});
