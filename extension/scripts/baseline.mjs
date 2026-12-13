@@ -15,7 +15,8 @@ for (const fixture of rows) {
   const notes = !r.located ? r.issue
     : [r.wrong.length ? `${r.wrong.length} wrong: ${r.wrong.slice(0, 6).join(' ')}` : '',
       r.uncertain ? `${r.uncertain} unclear` : '',
-      'selected' in fixture && r.selected !== fixture.selected ? `selected ${r.selected || 'none'} (expected ${fixture.selected})` : '',
+      (r.selected || null) !== (fixture.selected || null) ? `selected ${r.selected || 'none'} (expected ${fixture.selected || 'none'})` : '',
+      (r.highlight || null) !== (fixture.highlight || null) ? `highlight ${r.highlight || 'none'} (expected ${fixture.highlight || 'none'})` : '',
       `tracker=${r.event}`, r.tracked ? `side=${r.side ? 'white' : 'black'}-bottom` : ''].filter(Boolean).join(' · ');
   console.log(`${ok(r.located)} ${ok(readsOk)} ${ok(tracksOk)}  ${fixture.name}  ${notes}`);
 }

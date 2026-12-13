@@ -2,6 +2,7 @@
 // Each fixture is <name>.png (the board canvas exactly as the extension copied it) plus <name>.json:
 //   { "placement": "<FEN placement, rank 8 first>", "whiteBottom": true|false,
 //     "selected": "e1" (optional: the square drawn enlarged as selected),
+//     "highlight": "c5" (optional: the last-move square Duolingo tints),
 //     "verified": true, "source": "...", "known": ["reads", ...] }
 // "known" lists checks that fail today; they run as todo so the suite reports them without failing.
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
@@ -56,10 +57,10 @@ export function evaluate(fixture) {
   }));
   result.wrong = wrongSquares(fixture.placement, observation.placement(fixture.whiteBottom)).filter((w) => !unclear.has(w.split(':')[0]));
   result.uncertain = unclear.size;
-  if (observation.selectedCell >= 0) {
-    const row = Math.trunc(observation.selectedCell / 8), col = observation.selectedCell % 8;
-    result.selected = fixture.whiteBottom ? 'abcdefgh'[col] + (8 - row) : 'hgfedcba'[col] + (row + 1);
-  }
+  const square = (i) => (i < 0 ? null : fixture.whiteBottom
+    ? 'abcdefgh'[i % 8] + (8 - Math.trunc(i / 8)) : 'hgfedcba'[i % 8] + (Math.trunc(i / 8) + 1));
+  result.selected = square(observation.selectedCell);
+  result.highlight = square(observation.highlight);
   const tracker = new GameTracker();
   for (let i = 0; i < 6 && !result.tracked; i++) result.tracked = tracker.accept(observation);
   result.event = tracker.lastEvent;

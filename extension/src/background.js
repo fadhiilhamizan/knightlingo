@@ -34,6 +34,19 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   return true;
 });
 
+// Chrome does not re-run content scripts in tabs that were already open when the extension was
+// installed, updated or reloaded; their old script is cut off. Inject the new one so a match in
+// progress keeps working (the tracker picks the game up mid-way).
+chrome.runtime.onInstalled.addListener(async ({ reason }) => {
+  // A browser update leaves content scripts running; only a new extension version cuts them off.
+  if (reason !== 'install' && reason !== 'update') return;
+  const tabs = await chrome.tabs.query({ url: 'https://www.duolingo.com/*' }).catch(() => []);
+  for (const tab of tabs) {
+    if (tab.id == null || tab.discarded) continue;
+    chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] }).catch(() => {});
+  }
+});
+
 chrome.action.onClicked.addListener((tab) => {
   if (tab.id != null) chrome.tabs.sendMessage(tab.id, { type: 'toggle-dock' }).catch(() => {});
 });

@@ -126,6 +126,7 @@ export function createDock({ onTip, onAuto, onExpand, onCapture }) {
 
   return {
     wanted: () => wanted,
+    destroy() { host.remove(); window.removeEventListener('resize', place); },
     toggleWanted: () => setWanted(!wanted),
     setDebug(on) { capture.hidden = !on; requestAnimationFrame(place); },
     setVisible(visible) {

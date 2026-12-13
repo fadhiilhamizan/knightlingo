@@ -1,6 +1,7 @@
 {
   "placement": "rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR",
   "whiteBottom": false,
+  "highlight": "d4",
   "verified": true,
   "source": "Firefox page screenshot, dark mode, vs Oscar, you Black, after Oscar's 1.d4 (last-move tint on d4)",
   "known": []

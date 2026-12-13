@@ -1,6 +1,7 @@
 {
   "placement": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR",
   "whiteBottom": false,
+  "highlight": "e4",
   "verified": true,
   "source": "Chrome board canvas (672x672, dpr 1.5, transparent margin), dark mode, vs Oscar, you Black, after 1.e4",
   "known": []

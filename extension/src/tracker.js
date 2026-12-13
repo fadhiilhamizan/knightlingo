@@ -3,6 +3,10 @@
 import { Chess } from 'chess.js';
 
 const RESYNC_AFTER = 4;
+/** A cold start reads a whole position off the board, so it waits for one more identical frame. */
+const COLD_START_FRAMES = 3;
+/** How much lower, in rows on average, one army must sit before it counts as the bottom side. */
+const MIN_SIDE_LEAD = 1;
 const START = new Chess().fen();
 const placement = (fen) => fen.split(' ')[0];
 
@@ -44,11 +48,20 @@ export class GameTracker {
         start.undo();
       }
     }
-    // Mid-game the tracker can fall behind (several moves between readable frames, a transient
-    // misread, or an ambiguous path). Rebuild from the stable placement instead of waiting forever.
-    if (this.board && ++this.desync >= RESYNC_AFTER) {
-      const rebuilt = rebuild(observation.placement(this.whiteBottom), this.whiteBottom);
-      if (rebuilt) { this.board = rebuilt; this.desync = 0; this.lastEvent = 'rebuild'; return true; }
+    // A tab opened (or a script reloaded) mid-game has no history: read the position off the board
+    // once it has held still a little longer. Mid-game the tracker can also fall behind (several
+    // moves between readable frames, a transient misread, or an ambiguous path); then rebuild from
+    // the stable placement, keeping the side already established.
+    const cold = !this.board;
+    if (cold ? this.stableCount >= COLD_START_FRAMES : ++this.desync >= RESYNC_AFTER) {
+      const whiteBottom = cold ? orientation(observation) : this.whiteBottom;
+      const rebuilt = whiteBottom === null ? null : rebuild(observation, whiteBottom, !cold);
+      if (rebuilt) {
+        this.board = rebuilt; this.whiteBottom = whiteBottom; this.desync = 0;
+        this.lastEvent = cold ? 'midgame' : 'rebuild';
+        return true;
+      }
+      if (cold) { this.lastEvent = whiteBottom === null ? 'midgame-side-unclear' : 'midgame-turn-unclear'; return false; }
     }
     this.lastEvent = this.board ? `desync-${this.desync}` : 'no-history';
     return false;
@@ -60,26 +73,65 @@ export class GameTracker {
   sideName() { return this.whiteBottom ? 'White' : 'Black'; }
 }
 
-/** Places the observed pieces on a fresh board, guessing the turn and castling rights. */
-function rebuild(observed, whiteBottom) {
-  const mine = whiteBottom ? 'w' : 'b';
-  const theirs = whiteBottom ? 'b' : 'w';
-  const ranks = observed.split('/');
+/**
+ * Which side sits at the bottom, from where each army stands: pieces (and above all pawns and the
+ * king) stay mostly on their own half. Returns null when the board is too mixed to tell.
+ */
+function orientation(observation) {
+  const weight = { p: 2, k: 2 };
+  let white = 0, whiteWeight = 0, black = 0, blackWeight = 0;
+  observation.cells.forEach((piece, index) => {
+    if (piece === '.' || observation.uncertain[index]) return;
+    const row = Math.trunc(index / 8), w = weight[piece.toLowerCase()] || 1;
+    if (piece === piece.toUpperCase()) { white += row * w; whiteWeight += w; } else { black += row * w; blackWeight += w; }
+  });
+  if (!whiteWeight || !blackWeight) return null;
+  const lead = white / whiteWeight - black / blackWeight; // > 0: White sits lower on screen
+  return lead >= MIN_SIDE_LEAD ? true : lead <= -MIN_SIDE_LEAD ? false : null;
+}
+
+/**
+ * Places the observed pieces on a fresh board. The side to move comes from the last-move tint: the
+ * piece standing on it just moved. Without a tint, a cold start accepts only a position legal for
+ * one side; a resync of a known game falls back to the player's turn, as a wrong guess there only
+ * costs an ignored tap until the opponent's next move is followed.
+ */
+function rebuild(observation, whiteBottom, preferMine) {
+  const observed = observation.placement(whiteBottom);
+  // Castling stays possible while king and rook stand on their home squares, whatever is between.
+  const ranks = observed.split('/').map((rank) => rank.replace(/\d/g, (d) => '.'.repeat(+d)));
   let rights = '';
-  if (ranks[7].endsWith('K2R')) rights += 'K';
-  if (ranks[7].startsWith('R3K')) rights += 'Q';
-  if (ranks[0].endsWith('k2r')) rights += 'k';
-  if (ranks[0].startsWith('r3k')) rights += 'q';
-  for (const side of [mine, theirs]) {
+  if (ranks[7][4] === 'K' && ranks[7][7] === 'R') rights += 'K';
+  if (ranks[7][4] === 'K' && ranks[7][0] === 'R') rights += 'Q';
+  if (ranks[0][4] === 'k' && ranks[0][7] === 'r') rights += 'k';
+  if (ranks[0][4] === 'k' && ranks[0][0] === 'r') rights += 'q';
+  const moved = observation.highlight >= 0 ? observation.cells[observation.highlight] : '.';
+  const mine = whiteBottom ? 'w' : 'b';
+  const sides = moved !== '.' ? [moved === moved.toUpperCase() ? 'b' : 'w'] : [mine, mine === 'w' ? 'b' : 'w'];
+  const legal = [];
+  for (const side of sides) {
     try {
       // The side that just moved can never be left in check.
-      const moved = new Chess(`${observed} ${side === 'w' ? 'b' : 'w'} - - 0 1`, { skipValidation: true });
-      if (moved.inCheck()) continue;
-      const candidate = new Chess(`${observed} ${side} ${rights || '-'} - 0 1`);
-      if (candidate.moves().length) return candidate;
+      const previous = new Chess(`${observed} ${side === 'w' ? 'b' : 'w'} - - 0 1`, { skipValidation: true });
+      if (previous.inCheck()) continue;
+      const candidate = new Chess(`${observed} ${side} ${rights || '-'} ${passant(observation, whiteBottom, moved)} 0 1`);
+      if (candidate.moves().length) legal.push(candidate);
     } catch { /* not a legal position with this side to move */ }
   }
+  if (legal.length === 1 || (legal.length && preferMine && moved === '.')) return legal[0];
   return null;
+}
+
+/** The en passant square when the tinted piece is a pawn that may just have advanced two squares. */
+function passant(observation, whiteBottom, moved) {
+  if (moved !== 'P' && moved !== 'p') return '-';
+  const row = Math.trunc(observation.highlight / 8), col = observation.highlight % 8;
+  const file = 'abcdefgh'[whiteBottom ? col : 7 - col];
+  const rank = whiteBottom ? 8 - row : row + 1;
+  const at = (r) => observation.cells[whiteBottom ? (8 - r) * 8 + col : (r - 1) * 8 + 7 - col];
+  if (moved === 'P' && rank === 4 && at(3) === '.' && at(2) === '.') return file + '3';
+  if (moved === 'p' && rank === 5 && at(6) === '.' && at(7) === '.') return file + '6';
+  return '-';
 }
 
 function findSuccessor(current, observed, whiteBottom) {

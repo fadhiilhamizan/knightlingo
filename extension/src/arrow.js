@@ -14,6 +14,7 @@ export function createArrow() {
   let drawn = '';
 
   return {
+    destroy() { svg.remove(); },
     update(state) {
       if (!state) { svg.style.display = 'none'; drawn = ''; return; }
       const { board, tip } = state;

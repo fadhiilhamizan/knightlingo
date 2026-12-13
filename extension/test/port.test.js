@@ -25,7 +25,7 @@ function fixture(name) {
   return frameFromPixels(width, height, data.subarray(8), 3);
 }
 
-function observation(fen, whiteBottom) {
+function observation(fen, whiteBottom, highlight = null) {
   const cells = new Array(64).fill('.');
   let index = 0;
   for (const token of fen.split(' ')[0]) {
@@ -33,7 +33,9 @@ function observation(fen, whiteBottom) {
     const count = /\d/.test(token) ? +token : 1;
     for (let j = 0; j < count; j++, index++) cells[whiteBottom ? index : 63 - index] = /\d/.test(token) ? '.' : token;
   }
-  return new Observation(0, 100, 800, cells, 0);
+  const tint = highlight === null ? -1
+    : (whiteBottom ? (8 - +highlight[1]) * 8 + highlight.charCodeAt(0) - 97 : (+highlight[1] - 1) * 8 + 104 - highlight.charCodeAt(0));
+  return new Observation(0, 100, 800, cells, 0, -1, new Array(64).fill(false), tint);
 }
 
 function accept(tracker, seen) {
@@ -119,13 +121,47 @@ test('tracks two moves between frames and recovers from a lost position', () => 
   assert.equal(tracker.fen().split(' ')[0], board.fen().split(' ')[0]);
 });
 
-test('an unknown mid-game position is never trusted without a history', () => {
+test('a fresh tab starts mid-game from the board, taking the turn from the last-move tint', () => {
+  const board = new Chess();
+  for (const san of ['e4', 'e5', 'Nf3', 'Nc6']) board.move(san);
+  for (const whiteBottom of [true, false]) {
+    const tracker = new GameTracker();
+    const seen = observation(board.fen(), whiteBottom, 'c6');
+    assert.equal(tracker.accept(seen), false);
+    assert.equal(tracker.accept(seen), false, 'waits for a third identical frame');
+    assert.ok(tracker.accept(seen));
+    assert.equal(tracker.lastEvent, 'midgame');
+    assert.equal(tracker.whiteBottom, whiteBottom);
+    assert.equal(tracker.fen().split(' ').slice(0, 2).join(' '), board.fen().split(' ').slice(0, 2).join(' '));
+    assert.equal(tracker.myTurn(), whiteBottom);
+  }
+});
+
+test('a fresh tab keeps castling rights while king and rook are home, pieces between or not', () => {
+  const board = new Chess();
+  for (const san of ['e4', 'c5', 'Nf3', 'Nc6', 'Bc4', 'Nf6', 'Nc3']) board.move(san);
+  const tracker = new GameTracker();
+  const seen = observation(board.fen(), false, 'c3');
+  for (let i = 0; i < 3; i++) tracker.accept(seen);
+  assert.equal(tracker.fen().split(' ')[2], 'KQkq');
+});
+
+test('a fresh tab never guesses whose turn it is without the tint', () => {
   const board = new Chess();
   for (const san of ['e4', 'e5', 'Nf3', 'Nc6']) board.move(san);
   const tracker = new GameTracker();
-  assert.equal(tracker.accept(observation(board.fen(), true)), false);
-  assert.equal(tracker.accept(observation(board.fen(), true)), false);
+  for (let i = 0; i < 6; i++) assert.equal(tracker.accept(observation(board.fen(), true)), false);
   assert.equal(tracker.fen(), null);
+  assert.equal(tracker.lastEvent, 'midgame-turn-unclear');
+});
+
+test('a fresh tab takes the en passant square from a tinted double pawn step', () => {
+  const board = new Chess('4k3/8/8/8/5p2/8/4P3/4K3 w - - 0 1');
+  board.move('e4');
+  const tracker = new GameTracker();
+  const seen = observation(board.fen(), true, 'e4');
+  for (let i = 0; i < 3; i++) tracker.accept(seen);
+  assert.equal(tracker.fen().split(' ')[3], 'e3');
 });
 
 test('tips classify captures, castling and promotions', () => {

@@ -18,9 +18,12 @@ export function frameFromPixels(width, height, data, channels = 4) {
 }
 
 export class Observation {
-  /** {@code uncertain} marks cells whose piece could not be confirmed, e.g. a check glow. */
-  constructor(left, top, size, cells, error, selectedCell = -1, uncertain = new Array(64).fill(false)) {
-    Object.assign(this, { left, top, size, cells, error, selectedCell, uncertain });
+  /**
+   * {@code uncertain} marks cells whose piece could not be confirmed, e.g. a check glow.
+   * {@code highlight} is the tinted square of the last move's destination, or -1 when none is seen.
+   */
+  constructor(left, top, size, cells, error, selectedCell = -1, uncertain = new Array(64).fill(false), highlight = -1) {
+    Object.assign(this, { left, top, size, cells, error, selectedCell, uncertain, highlight });
   }
 
   certain() { return !this.uncertain.includes(true); }
@@ -72,7 +75,15 @@ function columns(source, left, width) {
 class Match {
   constructor(piece, error, margin, scale, normalError) { Object.assign(this, { piece, error, margin, scale, normalError }); }
   confident() { return this.error <= 0.032 && this.margin >= 0.002; }
-  enlarged() { return this.confident() && this.scale > 1 && this.error < 0.02 && this.normalError - this.error > 0.01; }
+  /**
+   * A selected piece is drawn enlarged. Phone art matches its template closely (error < 0.02); the
+   * web art differs slightly, so there a much better fit at a larger scale is the evidence instead.
+   */
+  enlarged() {
+    if (!this.confident() || this.scale <= 1) return false;
+    const gain = this.normalError - this.error;
+    return (this.error < 0.02 && gain > 0.01) || gain > 0.03;
+  }
 }
 
 class Selection {
@@ -169,8 +180,35 @@ export class BoardVision {
     }
     const selected = !selection ? -1
       : Math.round((selection.top - bestStart) / cell) * 8 + Math.round(selection.left / cell);
+    const highlight = BoardVision.highlight(frame, bestStart, cell, backgrounds, selection, cells);
     if (!open) this.lastIssue = '';
-    return new Observation(bounds.left, bestStart, width, cells, worst, selected, uncertain);
+    return new Observation(bounds.left, bestStart, width, cells, worst, selected, uncertain, highlight);
+  }
+
+  /**
+   * Finds the last-move tint: a square whose corners agree on a colour that is neither square
+   * colour. Duolingo tints the destination only; if a theme tints both ends, the occupied one is it.
+   */
+  static highlight(frame, top, cell, backgrounds, selection, cells) {
+    const tinted = [];
+    for (let row = 0; row < 8; row++) {
+      for (let col = 0; col < 8; col++) {
+        const corners = [];
+        for (const dy of [0.06, 0.94]) for (const dx of [0.06, 0.94]) {
+          const x = Math.trunc((col + dx) * cell), y = Math.trunc(top + (row + dy) * cell);
+          if (y >= frame.height || (selection && !selection.source(col * cell, top + row * cell) && selection.contains(x, y))) continue;
+          corners.push(frame.rgb(x, y));
+        }
+        if (corners.length < 3) continue;
+        const tint = corners.find((c) => corners.filter((o) => distance(o, c) <= 6).length >= 3);
+        if (tint === undefined) continue;
+        if (distance(tint, backgrounds[0]) <= 12 || distance(tint, backgrounds[1]) <= 12) continue;
+        tinted.push(row * 8 + col);
+      }
+    }
+    if (tinted.length === 1) return tinted[0];
+    const occupied = tinted.filter((i) => cells[i] !== '.');
+    return tinted.length === 2 && occupied.length === 1 ? occupied[0] : -1;
   }
 
   locate(frame) {

@@ -13,8 +13,11 @@ const TAG = '[ChessTip]';
 const STALE_MS = 1500;
 
 const vision = new BoardVision(pieces.buffer.slice(pieces.byteOffset, pieces.byteOffset + pieces.byteLength));
-const saved = (() => { try { return JSON.parse(sessionStorage.getItem('chesstip.game') || 'null'); } catch { return null; } })();
-const tracker = new GameTracker(saved && saved.fen, saved ? saved.whiteBottom : true);
+// No game state is carried across page loads: on the web a reload starts a new match, and an old
+// side or position resumed into a new game made the tip move the opponent's pieces. A tab opened
+// mid-game reads the position off the board instead (GameTracker's cold start).
+try { sessionStorage.removeItem('chesstip.game'); } catch { /* storage blocked */ }
+const tracker = new GameTracker();
 const auto = new AutoPlay();
 const work = new OffscreenCanvas(1, 1);
 const workContext = work.getContext('2d', { willReadFrequently: true });
@@ -69,7 +72,7 @@ const debug = createDebug({
       fen: tracker.fen(), whiteBottom: tracker.whiteBottom, myTurn: tracker.myTurn(),
       lastEvent: tracker.lastEvent, desync: tracker.desync, stableCount: tracker.stableCount,
     },
-    content: { reliable, coachStatus, issue, observedFen, tipOn, autoOn: auto.enabled(), saved },
+    content: { reliable, coachStatus, issue, observedFen, tipOn, autoOn: auto.enabled() },
   }),
 });
 
@@ -136,7 +139,6 @@ function readBoard() {
   if (fen !== observedFen) {
     observedFen = fen;
     terminal = tracker.terminal();
-    try { sessionStorage.setItem('chesstip.game', JSON.stringify({ fen, whiteBottom: tracker.whiteBottom })); } catch { /* private mode */ }
     console.info(TAG, 'BOARD_CONFIRMED', tracker.sideName(), fen);
   }
   coachStatus = terminal ? 'Game over' : myTurn ? 'Your turn' : 'Opponent’s turn';
@@ -270,8 +272,26 @@ function render() {
   arrow.update(ready ? { board, tip: analysis.tip } : null);
 }
 
+/** True once this script's extension was reloaded or removed; chrome.* calls then throw. */
+function orphaned() {
+  try { return !chrome.runtime || !chrome.runtime.id; } catch { return true; }
+}
+
+let retired = false;
+/** An orphaned copy removes its own dock and arrow and stops; the new copy takes over. */
+function retire() {
+  if (retired) return;
+  retired = true;
+  clearTimeout(timer);
+  dock.destroy();
+  arrow.destroy();
+  console.info(TAG, 'RETIRED · extension was updated or reloaded');
+}
+
 function tick() {
   clearTimeout(timer);
+  if (retired) return;
+  if (orphaned()) { retire(); return; }
   const active = onChessPage();
   dock.setVisible(active && dock.wanted());
   if (active && document.visibilityState === 'visible') {

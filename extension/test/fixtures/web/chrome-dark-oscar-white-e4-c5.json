@@ -1,9 +1,8 @@
 {
   "placement": "rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQKBNR",
   "whiteBottom": true,
+  "highlight": "c5",
   "verified": true,
   "source": "Chrome board canvas, dark mode, vs Oscar, you White, after 1.e4 c5, last-move tint on c5",
-  "known": [
-    "tracks"
-  ]
+  "known": []
 }
