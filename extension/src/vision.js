@@ -74,7 +74,11 @@ function columns(source, left, width) {
 
 class Match {
   constructor(piece, error, margin, scale, normalError) { Object.assign(this, { piece, error, margin, scale, normalError }); }
-  confident() { return this.error <= 0.032 && this.margin >= 0.002; }
+  /**
+   * A close fit, or a slightly looser one that no other piece comes near: browsers draw the web
+   * art a little differently from the phone templates, which pushes the white pieces' error up.
+   */
+  confident() { return (this.error <= 0.032 && this.margin >= 0.002) || (this.error <= 0.045 && this.margin >= 0.012); }
   /**
    * A selected piece is drawn enlarged. Phone art matches its template closely (error < 0.02); the
    * web art differs slightly, so there a much better fit at a larger scale is the evidence instead.
@@ -390,8 +394,8 @@ export class BoardVision {
   moveDot(feature, foreground) {
     const n = this.n;
     if (foreground > n * n * 0.06) return false;
-    for (let y = 0; y < n; y++) {
-      for (let x = 0; x < n; x++) {
+    for (let y = 1; y < n - 1; y++) { // the edge ring can hold the neighbour's colour (see classify)
+      for (let x = 1; x < n - 1; x++) {
         const offset = (y * n + x) * 3;
         if (feature[offset] === 0 && feature[offset + 1] === 0 && feature[offset + 2] === 0) continue;
         if (Math.hypot(x + 0.5 - n / 2, y + 0.5 - n / 2) > n * 0.15) return false;
@@ -431,8 +435,16 @@ export class BoardVision {
     const n = this.n;
     const local = BoardVision.localBackground(frame, left, top, cell, backgrounds, excluded);
     const normal = this.sample(frame, left, top, cell, 1, backgrounds, local, excluded);
+    // The outer ring of samples is left out of this count: when a square is a fractional number of
+    // pixels wide (Firefox drew a 60.5 px square), its edge blends with the neighbour's colour,
+    // such as the last-move tint, and an empty square looked like a faint piece.
     let foreground = 0;
-    for (let i = 0; i < normal.length; i += 3) if (normal[i] || normal[i + 1] || normal[i + 2]) foreground++;
+    for (let y = 1; y < n - 1; y++) {
+      for (let x = 1; x < n - 1; x++) {
+        const i = (y * n + x) * 3;
+        if (normal[i] || normal[i + 1] || normal[i + 2]) foreground++;
+      }
+    }
     if (foreground < n * n * 0.025 || this.moveDot(normal, foreground)) return new Match('.', 0, 1, 1, 0);
     const errors = new Array(this.templates.length).fill(Number.MAX_VALUE);
     const scales = new Array(this.templates.length).fill(1);

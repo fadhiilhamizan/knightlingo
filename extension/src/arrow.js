@@ -1,6 +1,8 @@
 // Port of ArrowView.java: a source ring, a shaft and a head, plus a tinted target square.
 // Pointer events pass straight through to the board.
 
+import { mount } from './dom.js';
+
 const SVG = 'http://www.w3.org/2000/svg';
 
 export function createArrow() {
@@ -33,13 +35,14 @@ export function createArrow() {
       const stroke = cell * 0.12;
       const tipX = ex, tipY = ey;
       const baseX = ex - ux * head, baseY = ey - uy * head;
-      svg.innerHTML = `
-        <rect x="${ex - half}" y="${ey - half}" width="${half * 2}" height="${half * 2}" rx="${radius}"
-          fill="${color}" fill-opacity=".35" stroke="${color}" stroke-opacity=".75" stroke-width="${cell * 0.025}"/>
-        <circle cx="${sx}" cy="${sy}" r="${cell * 0.25}" fill="none" stroke="${color}" stroke-width="${stroke}"/>
-        <line x1="${sx + ux * cell * 0.25}" y1="${sy + uy * cell * 0.25}" x2="${ex - ux * head * 0.6}" y2="${ey - uy * head * 0.6}"
-          stroke="${color}" stroke-width="${stroke}" stroke-linecap="round"/>
-        <polygon fill="${color}" points="${tipX},${tipY} ${baseX - uy * head * 0.55},${baseY + ux * head * 0.55} ${baseX + uy * head * 0.55},${baseY - ux * head * 0.55}"/>`;
+      mount(svg, [
+        ['rect', { x: ex - half, y: ey - half, width: half * 2, height: half * 2, rx: radius,
+          fill: color, 'fill-opacity': 0.35, stroke: color, 'stroke-opacity': 0.75, 'stroke-width': cell * 0.025 }],
+        ['circle', { cx: sx, cy: sy, r: cell * 0.25, fill: 'none', stroke: color, 'stroke-width': stroke }],
+        ['line', { x1: sx + ux * cell * 0.25, y1: sy + uy * cell * 0.25, x2: ex - ux * head * 0.6, y2: ey - uy * head * 0.6,
+          stroke: color, 'stroke-width': stroke, 'stroke-linecap': 'round' }],
+        ['polygon', { fill: color, points: `${tipX},${tipY} ${baseX - uy * head * 0.55},${baseY + ux * head * 0.55} ${baseX + uy * head * 0.55},${baseY - ux * head * 0.55}` }],
+      ]);
     },
   };
 }

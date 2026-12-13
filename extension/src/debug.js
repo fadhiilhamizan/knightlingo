@@ -39,14 +39,17 @@ export function transparentShare(image) {
   return blank / total;
 }
 
-/** Copies a canvas's current pixels; returns null when the copy throws (tainted) or is empty. */
-function snapshotCanvas(canvas) {
+/**
+ * Copies a canvas's current pixels with {@code read} (the content script's pixel reader, so the
+ * capture sees what detection saw); returns null for an empty canvas, an error when unreadable.
+ */
+function snapshotCanvas(canvas, read) {
   if (!canvas.width || !canvas.height) return null;
   const copy = new OffscreenCanvas(canvas.width, canvas.height);
   const context = copy.getContext('2d', { willReadFrequently: true });
   try {
-    context.drawImage(canvas, 0, 0);
-    const image = context.getImageData(0, 0, copy.width, copy.height);
+    const image = read(canvas);
+    context.putImageData(image, 0, 0);
     return { copy, transparent: transparentShare(image) };
   } catch (error) {
     return { copy: null, error: String(error && error.message || error) };
@@ -54,7 +57,7 @@ function snapshotCanvas(canvas) {
 }
 
 /**
- * @param {{state: () => object, boardCanvas: () => HTMLCanvasElement|null, onChange: (on: boolean) => void}} hooks
+ * @param {{state: () => object, boardCanvas: () => HTMLCanvasElement|null, read: (canvas) => ImageData, onChange: (on: boolean) => void}} hooks
  */
 export function createDebug(hooks) {
   let enabled = false;
@@ -102,7 +105,7 @@ export function createDebug(hooks) {
       };
       canvases.push(entry);
       if (canvas.width < 100 || canvas.height < 100) continue;
-      const shot = snapshotCanvas(canvas);
+      const shot = snapshotCanvas(canvas, hooks.read);
       if (!shot) continue;
       if (shot.error) { entry.error = shot.error; continue; }
       entry.transparent = shot.transparent;
@@ -124,9 +127,19 @@ export function createDebug(hooks) {
     };
     const json = await toDataUrl(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }));
     const result = await save(`${name}.json`, json);
-    console.info(TAG, 'CAPTURED', name, result && result.error ? 'FAILED ' + result.error : 'saved');
-    log('capture', { name, label });
-    return name;
+    const error = !result ? 'no answer from the background script' : result.error || '';
+    console.info(TAG, 'CAPTURED', name, error ? 'FAILED ' + error : 'saved');
+    log('capture', { name, label, error });
+    return { name, error };
+  }
+
+  /** Saves a capture and tells the content script how it went (shown in the dock). */
+  function run(label) {
+    hooks.onCaptured({ pending: true });
+    return capture(label).then(hooks.onCaptured, (error) => {
+      console.warn(TAG, 'capture failed', error);
+      hooks.onCaptured({ error: String(error && error.message || error) });
+    });
   }
 
   /** Called every tick; saves a capture on its own when something looks wrong. */
@@ -135,21 +148,21 @@ export function createDebug(hooks) {
     const now = performance.now();
     if (reason === lastAutoReason || autoCount >= AUTO_LIMIT || now - lastAuto < AUTO_GAP_MS) return;
     lastAuto = now; lastAutoReason = reason; autoCount++;
-    capture('auto-' + reason).catch((error) => console.warn(TAG, 'capture failed', error));
+    run('auto-' + reason);
   }
 
   window.addEventListener('keydown', (event) => {
     if (!event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey) return;
     if (event.code === 'KeyD') { event.preventDefault(); setEnabled(!enabled); }
-    else if (event.code === 'KeyS' && enabled) { event.preventDefault(); capture('manual').catch((e) => console.warn(TAG, e)); }
+    else if (event.code === 'KeyS' && enabled) { event.preventDefault(); run('manual'); }
   }, true);
 
   // Lets a tester trigger a labelled capture from the page console:
   //   window.postMessage({ knightlingo: 'capture', label: 'oscar-white-start' }, '*')
   window.addEventListener('message', (event) => {
     if (event.source !== window || !event.data || event.data.knightlingo !== 'capture' || !enabled) return;
-    capture(event.data.label || 'manual').catch((e) => console.warn(TAG, e));
+    run(event.data.label || 'manual');
   });
 
-  return { enabled: () => enabled, log, capture, watch };
+  return { enabled: () => enabled, setEnabled, log, capture: run, watch };
 }

@@ -8,8 +8,9 @@ import { explain } from './movetip.js';
 import { createDock } from './dock.js';
 import { createArrow } from './arrow.js';
 import { createDebug, transparentShare } from './debug.js';
+import { createPixelReader, transparentFraction, uniformImage } from './pixels.js';
 import { Chess } from 'chess.js';
-import { Review, findMoves, grade, negate, terminalScore, sanOf, lineOf, verdictText } from './coach.js';
+import { Review, findMoves, grade, negate, terminalScore, sanOf, lineOf, verdictCard, formatScore, moveWords } from './coach.js';
 import { createReviewCard } from './review.js';
 
 const TAG = '[ChessTip]';
@@ -22,8 +23,10 @@ const vision = new BoardVision(pieces.buffer.slice(pieces.byteOffset, pieces.byt
 try { sessionStorage.removeItem('chesstip.game'); } catch { /* storage blocked */ }
 const tracker = new GameTracker();
 const auto = new AutoPlay();
-const work = new OffscreenCanvas(1, 1);
-const workContext = work.getContext('2d', { willReadFrequently: true });
+const pixels = createPixelReader();
+/** Whether this browser returns canvas pixels unchanged (Firefox's fingerprinting protection may not). */
+const readback = pixels.selfTest();
+if (readback.error || readback.changedPixels) console.warn(TAG, 'CANVAS_READBACK_ALTERED', readback);
 
 let tipOn = false;
 let reliable = false;
@@ -43,11 +46,18 @@ let jobs = []; // moves waiting for their two analyses: {before, after, san, uci
 let verdict = null; // the latest graded move, or {pending, san} while it is being graded
 let gameOver = false;
 let reviewShown = false;
+/** In learning mode ♞ shows the hint for this one position only, so the next turn is a guess again. */
+let hintFen = null;
 let lastError = null;
+/** The browser handed back a plain one-colour picture instead of the board (Firefox privacy protection). */
+let readBlocked = false;
+/** Debug mode: how the last capture went, shown in the dock for a few seconds. */
+let captureNote = null;
+const BOARD_READ_ERROR = 'Can’t read this board';
 let coachStatus = 'Open a chess match';
 let unreadableSince = -1;
 let issue = '';
-let expanded = false;
+let expanded = true;
 let promotionFen = null;
 let timer = 0;
 let lastObservation = null;
@@ -65,12 +75,18 @@ const dock = createDock({
   onReview: () => toggleReview(),
   onExpand: () => { expanded = !expanded; render(); },
   onCapture: () => debug.capture('manual'),
+  onDebugOff: () => debug.setEnabled(false),
 });
 const arrow = createArrow();
-const reviewCard = createReviewCard();
+const reviewCard = createReviewCard({ anchor: () => dock.rect() });
 chrome.storage.local.get('learnOn').then((stored) => { learnOn = stored.learnOn === true; render(); }).catch(() => {});
 const debug = createDebug({
   boardCanvas: () => boardCanvas(),
+  read: (canvas) => pixels.read(canvas),
+  onCaptured: (result) => {
+    captureNote = { at: performance.now(), text: result.pending ? 'Saving capture…' : result.error ? `Capture failed: ${result.error}` : `Saved ${result.name}.json to Downloads/knightlingo-captures` };
+    render();
+  },
   onChange: (on) => { dock.setDebug(on); render(); },
   state: () => ({
     vision: {
@@ -85,6 +101,9 @@ const debug = createDebug({
         placementBlackBottom: lastObservation.placement(false),
       },
       frameTransparent,
+      pixels: pixels.stats(),
+      readback,
+      browser: navigator.userAgent,
     },
     tracker: {
       fen: tracker.fen(), whiteBottom: tracker.whiteBottom, myTurn: tracker.myTurn(),
@@ -96,18 +115,12 @@ const debug = createDebug({
 
 function onChessPage() { return location.pathname.startsWith('/chess'); }
 
-const probe = new OffscreenCanvas(24, 24);
-const probeContext = probe.getContext('2d', { willReadFrequently: true });
-
-/** True when a canvas currently holds (almost) no drawn pixels. */
+/** True when a canvas currently holds (almost) no drawn pixels; probes the middle, where the board is. */
 function blankCanvas(canvas) {
   try {
-    probeContext.clearRect(0, 0, 24, 24);
-    probeContext.drawImage(canvas, 0, 0, 24, 24);
-    const alpha = probeContext.getImageData(0, 0, 24, 24).data;
-    let drawn = 0;
-    for (let i = 3; i < alpha.length; i += 4) if (alpha[i] > 0) drawn++;
-    return drawn < 24 * 24 * 0.05;
+    const side = Math.min(48, canvas.width, canvas.height);
+    const image = pixels.read(canvas, (canvas.width - side) >> 1, (canvas.height - side) >> 1, side, side);
+    return transparentFraction(image) > 0.95;
   } catch {
     return false; // unreadable: let readBoard report it
   }
@@ -130,12 +143,10 @@ function boardCanvas() {
 function readBoard() {
   const canvas = boardCanvas();
   if (!canvas) { reliable = false; board = null; coachStatus = 'Open a chess match'; return; }
-  if (work.width !== canvas.width || work.height !== canvas.height) { work.width = canvas.width; work.height = canvas.height; }
-  workContext.clearRect(0, 0, work.width, work.height);
-  workContext.drawImage(canvas, 0, 0);
   let observation;
   try {
-    const image = workContext.getImageData(0, 0, work.width, work.height);
+    const image = pixels.read(canvas);
+    readBlocked = uniformImage(image);
     frameTransparent = transparentShare(image);
     observation = vision.read({
       width: image.width, height: image.height,
@@ -143,10 +154,12 @@ function readBoard() {
     });
   } catch (error) {
     // A tainted canvas would throw here; report it rather than failing silently.
-    lastError = 'Can’t read this board';
+    lastError = BOARD_READ_ERROR;
+    reliable = false;
     console.warn(TAG, 'BOARD_READ_ERROR', error);
     return;
   }
+  if (lastError === BOARD_READ_ERROR) lastError = null;
   const now = performance.now();
   observedAt = now;
   lastObservation = observation;
@@ -156,7 +169,7 @@ function readBoard() {
     if (unreadableSince < 0) unreadableSince = now;
     board = null;
     issue = observation ? 'The moves on screen don’t match yet.' : vision.lastIssue;
-    coachStatus = observation ? 'Confirming moves' : 'Reading the board';
+    coachStatus = observation ? 'Confirming the position…' : 'Reading the board…';
     return;
   }
   unreadableSince = -1;
@@ -235,7 +248,7 @@ function gradeJobs() {
     const before = pre.result.score;
     if (!before || !after) continue; // the engine gave no score: skip rather than guess
     const graded = grade({ before, after, played: job.uci, best: pre.result.move });
-    const entry = { ...job, ...graded, before, after, bestSan: sanOf(job.before, pre.result.move), line: lineOf(job.before, pre.result.variation) };
+    const entry = { ...job, ...graded, fen: job.before, bestUci: pre.result.move, whiteBottom: tracker.whiteBottom, before, after, bestSan: sanOf(job.before, pre.result.move), line: lineOf(job.before, pre.result.variation) };
     review.add(entry);
     verdict = entry;
     console.info(TAG, 'GRADED', job.san, graded.kind, 'best=' + entry.bestSan, 'drop=' + graded.drop.toFixed(3));
@@ -254,6 +267,7 @@ function toggleLearn() {
   learnOn = !learnOn;
   // Guess first: the arrow stays hidden until the move is played (♞ still gives a hint).
   if (learnOn) tipOn = false;
+  hintFen = null;
   chrome.storage.local.set({ learnOn }).catch(() => {});
   console.info(TAG, learnOn ? 'LEARN_ON' : 'LEARN_OFF');
   pump();
@@ -278,7 +292,8 @@ function diagnose(observation, now) {
   if (boardPage !== location.pathname) { troubleSince = -1; return; }
   let reason = '';
   if (frameTransparent > 0.9) reason = 'blank-frame';
-  else if (reliable && lastSide !== null && lastSide !== tracker.whiteBottom) reason = 'side-changed';
+  // A side that changes as a new game starts is PvP drawing the board White-side-down first.
+  else if (reliable && lastSide !== null && lastSide !== tracker.whiteBottom && !NEW_GAME_EVENTS.has(tracker.lastEvent)) reason = 'side-changed';
   if (reliable) lastSide = tracker.whiteBottom;
   if (reliable) troubleSince = -1;
   else if (troubleSince < 0) troubleSince = now;
@@ -311,7 +326,7 @@ function pump() {
     if (tip) console.info(TAG, 'ENGINE_BESTMOVE', result.move, 'depth=' + result.depth);
     else console.warn(TAG, 'ENGINE_NO_TIP', result.move, fen);
   }).catch((error) => {
-    lastError = 'Engine hiccup · Retrying';
+    lastError = 'Engine hiccup · retrying';
     engineRetryAt = performance.now() + 1500;
     console.warn(TAG, 'ENGINE_ERROR', error);
   }).finally(() => {
@@ -331,19 +346,33 @@ function position() {
     left: board.left, top: board.top, size: board.size, selectedCell: board.selectedCell, terminal };
 }
 
+/**
+ * Firefox runs content scripts behind Xray wrappers: an event built from the script's own
+ * constructors can reach the page with fields it cannot read. There, the page's constructors and
+ * cloneInto() build page-native events; Chrome uses the script's constructors directly.
+ */
+const pageWindow = typeof window.wrappedJSObject === 'object' && typeof cloneInto === 'function' ? window.wrappedJSObject : null;
+function pageEvent(type, kind, init) {
+  if (!pageWindow) return new (kind === 'pointer' ? PointerEvent : MouseEvent)(type, { ...init, view: window });
+  const Ctor = kind === 'pointer' ? pageWindow.PointerEvent : pageWindow.MouseEvent;
+  // No 'view' here: cloneInto cannot copy a window object and would throw, cancelling every tap.
+  return new Ctor(type, cloneInto(init, pageWindow));
+}
+
 /** Synthesizes the pointer sequence of a real tap on the board canvas. */
 function tap(canvas, x, y) {
-  const base = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, screenX: x, screenY: y, view: window };
+  const base = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, screenX: x, screenY: y };
   const pointer = { ...base, pointerId: 1, pointerType: 'mouse', isPrimary: true, width: 1, height: 1 };
-  canvas.dispatchEvent(new PointerEvent('pointerover', pointer));
-  canvas.dispatchEvent(new PointerEvent('pointerenter', { ...pointer, bubbles: false }));
-  canvas.dispatchEvent(new MouseEvent('mousemove', base));
-  canvas.dispatchEvent(new PointerEvent('pointermove', pointer));
-  canvas.dispatchEvent(new PointerEvent('pointerdown', { ...pointer, button: 0, buttons: 1, pressure: 0.5 }));
-  canvas.dispatchEvent(new MouseEvent('mousedown', { ...base, button: 0, buttons: 1 }));
-  canvas.dispatchEvent(new PointerEvent('pointerup', { ...pointer, button: 0, buttons: 0 }));
-  canvas.dispatchEvent(new MouseEvent('mouseup', { ...base, button: 0, buttons: 0 }));
-  canvas.dispatchEvent(new MouseEvent('click', { ...base, button: 0, buttons: 0 }));
+  const send = (type, kind, init) => canvas.dispatchEvent(pageEvent(type, kind, init));
+  send('pointerover', 'pointer', pointer);
+  send('pointerenter', 'pointer', { ...pointer, bubbles: false });
+  send('mousemove', 'mouse', base);
+  send('pointermove', 'pointer', pointer);
+  send('pointerdown', 'pointer', { ...pointer, button: 0, buttons: 1, pressure: 0.5 });
+  send('mousedown', 'mouse', { ...base, button: 0, buttons: 1 });
+  send('pointerup', 'pointer', { ...pointer, button: 0, buttons: 0 });
+  send('mouseup', 'mouse', { ...base, button: 0, buttons: 0 });
+  send('click', 'mouse', { ...base, button: 0, buttons: 0 });
 }
 
 function runAuto() {
@@ -369,7 +398,7 @@ function runAuto() {
 
 function toggleAuto() {
   if (auto.enabled()) {
-    auto.pause('Auto-play stopped · You can play manually');
+    auto.pause('Auto-play stopped · you can play yourself');
     console.info(TAG, 'AUTO_PAUSED');
   } else {
     auto.start(performance.now());
@@ -382,6 +411,12 @@ function toggleAuto() {
 }
 
 function setTip(enabled) {
+  if (learnOn) {
+    hintFen = hintFen === observedFen ? null : observedFen;
+    console.info(TAG, hintFen ? 'HINT_ON' : 'HINT_OFF');
+    render();
+    return;
+  }
   tipOn = enabled;
   if (enabled) pump();
   console.info(TAG, enabled ? 'TIP_ON' : 'TIP_OFF');
@@ -394,44 +429,88 @@ function render() {
   const now = performance.now();
   const analysis = analyses.get(observedFen);
   const fresh = now - observedAt < STALE_MS;
-  const ready = tipOn && reliable && fresh && myTurn && !!analysis && !!analysis.tip && !!board;
-  const waiting = auto.enabled() && (auto.waitingForBoard() || auto.waitingForMove());
-  const side = board ? (board.whiteBottom ? '♔ ' : '♚ ') : '';
-  const label = side + (auto.waitingForNextGame() ? 'Next game' : waiting ? 'Confirming' : coachStatus);
-  const unreadable = unreadableSince >= 0 && now - unreadableSince > 4000 && issue
-    ? '\n' + (issue.startsWith('cell=') ? 'Some squares are unclear.' : issue) : '';
-  const detail = auto.promotionPending() && promotionFen ? 'Choose the promotion piece on the board.'
-    : auto.waitingForNextGame() ? 'The game is over.\nOpen a new game to continue.'
-    : auto.waitingForBoard() ? 'Re-reading the board.\nAuto-play continues when it is confirmed.' + unreadable
-    : auto.waitingForMove() ? 'Checking that the move was applied.\nRetrying if needed.'
-    : ready ? `${analysis.tip.glyphTitle}\n${analysis.tip.feature}\n${analysis.tip.continuation}`
-    : lastError ? lastError
-    : !auto.enabled() && auto.note ? auto.note
-    : !tipOn ? (auto.enabled() ? 'Auto-play in progress' : 'Turn on Tip for a suggestion')
-    : reliable && myTurn ? 'Calculating…'
-    : !reliable && onChessPage() ? 'Keep the board visible' + unreadable : '';
-  const dot = lastError ? 'red' : ready ? 'green' : waiting || (tipOn && !reliable) ? 'yellow'
-    : auto.enabled() ? 'blue' : tipOn ? 'green' : 'subtle';
-  const learning = learnOn && !auto.enabled() && onChessPage() ? learnText(side, ready) : null;
-  dock.update({
-    label: learning ? learning.label : label, detail: learning ? learning.detail : detail,
-    expanded, dot: learning ? learning.dot : dot, tipOn, autoOn: auto.enabled(), learnOn, emphasize: ready || !!learning,
-  });
+  const hinted = tipOn || (learnOn && hintFen === observedFen);
+  const ready = hinted && reliable && fresh && myTurn && !!analysis && !!analysis.tip && !!board;
+  const view = withDebug(viewFor(now, analysis, ready), now);
+  dock.update({ ...view, expanded, tipOn: hinted, autoOn: auto.enabled(), learnOn });
   arrow.update(ready ? { board, tip: analysis.tip } : null);
 }
 
-/** Dock text in learning mode, or null to fall back to the usual text. */
-function learnText(side, hinted) {
-  const hint = '\n♞ = petunjuk · tekan lama 🎓 = ulasan';
-  if (gameOver || terminal) return { label: side + 'Permainan selesai', detail: 'Tekan lama 🎓 untuk ulasan.', dot: 'green' };
-  if (verdict && verdict.pending) return { label: `⏳ Menilai ${verdict.san}`, detail: 'Membandingkan langkahmu dengan Stockfish…', dot: 'yellow' };
-  if (!reliable) return null;
-  if (myTurn && !hinted) {
-    const before = verdict ? `\nSebelumnya: ${verdictText(verdict).label}` : '';
-    return { label: side + 'Giliranmu · tebak!', detail: 'Cari langkah terbaik, lalu mainkan.' + before + hint, dot: 'blue' };
+/** What the dock shows: a status line with a coloured dot, and an optional card below it. */
+function viewFor(now, analysis, ready) {
+  const side = board ? (board.whiteBottom ? '♔ White · ' : '♚ Black · ') : '';
+  const unclear = unreadableSince >= 0 && now - unreadableSince > 4000 && issue
+    ? (issue.startsWith('cell=') ? 'Some squares are unclear.' : issue) : '';
+  const note = (text, tone = 'subtle') => ({ note: text, tone });
+
+  // Auto-play states first: they say what the extension is doing on the board.
+  if (auto.enabled() || auto.waitingForNextGame()) {
+    if (auto.promotionPending() && promotionFen) return { label: side + 'Choose a promotion', tone: 'yellow', card: note('Pick the promotion piece on the board.') };
+    if (auto.waitingForNextGame()) return { label: 'Game over', tone: 'blue', card: note('Open a new game to continue.') };
+    if (auto.waitingForBoard()) return { label: side + 'Re-reading the board…', tone: 'yellow', card: unclear ? note(unclear) : null };
+    if (auto.waitingForMove()) return { label: side + 'Checking the move…', tone: 'yellow', card: null };
   }
-  if (!myTurn && verdict) return verdictText(verdict);
-  return null;
+  if (lastError) return { label: side + coachStatus, tone: 'red', card: note(lastError) };
+  if (!reliable && readBlocked) {
+    return { label: 'Board blocked by the browser', tone: 'red', card: note('The browser returned a blank picture of the board, which usually means '
+      + 'Firefox’s tracking protection is blocking canvas reads.\nClick the shield icon in the address bar and turn off '
+      + 'Enhanced Tracking Protection for duolingo.com, then reload the page.') };
+  }
+  if (!reliable) {
+    const card = onChessPage() ? note('Keep the whole board visible on screen.' + (unclear ? '\n' + unclear : '')) : null;
+    return { label: coachStatus, tone: tipOn || learnOn ? 'yellow' : 'subtle', card };
+  }
+  if (gameOver || terminal) {
+    return { label: 'Game over', tone: 'green',
+      card: learnOn && review.moves.length ? note('Tap 📊 Review to see how you did.') : null };
+  }
+  if (learnOn && verdict && verdict.pending) {
+    return { label: `Grading ${verdict.san}…`, tone: 'purple', card: note('Comparing your move with Stockfish.') };
+  }
+  if (ready) return { label: side + (learnOn ? 'Hint · now play it' : 'Your turn'), tone: 'green', card: tipCard(analysis) };
+  if (auto.enabled()) return { label: side + (myTurn ? 'Auto is thinking…' : 'Auto · opponent’s turn'), tone: 'blue', card: null };
+  if (learnOn && hintFen === observedFen && myTurn) return { label: side + 'Finding a hint…', tone: 'yellow', card: null };
+  // Learning mode: the grade of the last move stays up until the player moves again, since the
+  // opponent usually replies before it could be read.
+  if (learnOn) {
+    const label = side + (myTurn ? 'Your turn · guess!' : 'Opponent’s turn');
+    if (verdict) return { label, tone: myTurn ? 'purple' : 'subtle', card: verdictCard(verdict, 'Your last move', board.whiteBottom) };
+    return { label, tone: myTurn ? 'purple' : 'subtle', card: myTurn ? note('Play your move; Stockfish will grade it.\nStuck? Tap ♞ Hint.') : null };
+  }
+  if (tipOn && myTurn) return { label: side + 'Thinking…', tone: 'yellow', card: null };
+  if (!tipOn && !auto.enabled() && auto.note) return { label: side + coachStatus, tone: 'subtle', card: note(auto.note) };
+  return { label: side + coachStatus, tone: tipOn ? 'green' : 'subtle',
+    card: !tipOn && myTurn ? note('Tap ♞ Hint for the best move, or 🎓 Learn to practise guessing it.') : null };
+}
+
+/** Debug mode: adds what detection sees to the dock, so a screenshot of it says what went wrong. */
+function withDebug(view, now) {
+  if (!debug.enabled()) return view;
+  const stats = pixels.stats();
+  const count = (m) => `${m.ok}✓ ${m.blank}∅ ${m.plain}▢ ${m.error}✗ ${m.ms}ms`;
+  const rows = [
+    ['Event', `${tracker.lastEvent} · stable ${tracker.stableCount}`],
+    ['Vision', vision.lastIssue || (lastObservation ? 'read ok' : '—')],
+    ['Read', `${stats.used || stats.preferred}`],
+    ['draw', count(stats.draw)],
+    ['context', count(stats.context)],
+    ['Readback', readback.error ? `error: ${readback.error}` : readback.changedPixels ? `altered ${readback.changedPixels}px (±${readback.worstDifference})` : 'exact'],
+  ];
+  if (stats.plainColor) rows.push(['Plain', stats.plainColor]);
+  if (stats.lastError) rows.push(['Error', stats.lastError]);
+  if (captureNote && (now - captureNote.at < 8000 || captureNote.text.startsWith('Capture failed'))) rows.push(['Capture', captureNote.text]);
+  return { ...view, card: { ...(view.card || {}), debug: rows } };
+}
+
+/** The hint card: which piece goes where in words (the arrow shows it on the board), and why. */
+function tipCard(analysis) {
+  const { result, tip } = analysis;
+  const rows = [];
+  if (result.score) rows.push(['Eval', formatScore(result.score)]);
+  const line = lineOf(observedFen, result.variation, 4);
+  if (line) rows.push(['Line', line]);
+  return { caption: 'Best move · follow the arrow', title: `${tip.glyphTitle.split(' ')[0]} ${moveWords(observedFen, result.move)}`,
+    note: tip.feature, rows };
 }
 
 /** True once this script's extension was reloaded or removed; chrome.* calls then throw. */

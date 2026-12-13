@@ -1,64 +1,123 @@
-// The end-of-game review card: accuracy, how many moves fell in each grade, and the biggest
-// mistakes with the move Stockfish preferred. Lives in a shadow root like the dock.
-import { GRADES, formatScore } from './coach.js';
+// The end-of-game review card: accuracy, how the moves split over the grades, and the moves most
+// worth studying with what Stockfish preferred. Opens next to the dock, never on top of it.
+import { GRADES, formatScore, moveWords } from './coach.js';
+import { miniBoard, ARROW_COLORS } from './miniboard.js';
+import { render, mount } from './dom.js';
+
+const TONES = { green: '#58cc02', yellow: '#ffc800', red: '#ff4b4b' };
+const KIND_COLORS = { best: '#58cc02', good: '#89e219', inaccuracy: '#ffc800', mistake: '#ff9600', blunder: '#ff4b4b' };
+const WIDTH = 296;
 
 const CSS = `
 :host { all: initial; }
 .card {
-  position: fixed; z-index: 2147483647; right: 16px; top: 84px; width: 300px; max-height: calc(100vh - 110px);
-  overflow: auto; box-sizing: border-box; padding: 16px; border-radius: 16px;
-  background: rgba(19, 31, 36, .94); border: 1px solid rgba(255, 255, 255, .18);
-  box-shadow: 0 10px 32px rgba(0, 0, 0, .45); color: #fff;
-  font: 600 13px/1.35 "Nunito", "DIN Next Rounded", system-ui, -apple-system, "Segoe UI", sans-serif;
+  position: fixed; z-index: 2147483646; width: ${WIDTH}px; box-sizing: border-box; overflow: auto; padding: 14px;
+  border-radius: 18px; background: rgba(19, 31, 36, .96); border: 1px solid rgba(255, 255, 255, .14);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .45); color: #fff;
+  font: 700 13px/1.35 "Nunito", "DIN Next Rounded", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 .card[hidden] { display: none; }
-h2 { margin: 0 0 2px; font-size: 16px; }
-.sub { color: #93a5ad; font-size: 12px; margin-bottom: 12px; }
-.accuracy { display: flex; align-items: baseline; gap: 6px; margin-bottom: 12px; }
-.accuracy b { font-size: 30px; color: #58cc02; }
-.counts { display: grid; grid-template-columns: 1fr auto; gap: 3px 12px; margin-bottom: 12px; }
-.counts span:nth-child(even) { text-align: right; }
-.green { color: #58cc02; } .yellow { color: #ffc800; } .red { color: #ff4b4b; }
-ol { margin: 0; padding-left: 18px; }
-li { margin-bottom: 8px; }
-.best { color: #93a5ad; font-size: 12px; }
-.empty { color: #93a5ad; }
-button {
-  all: unset; position: absolute; top: 10px; right: 12px; cursor: pointer; color: #93a5ad;
-  font-size: 18px; line-height: 1; padding: 4px;
-}
-button:hover { color: #fff; }
+header { display: flex; align-items: start; gap: 8px; }
+header .titles { flex: 1; }
+h2 { margin: 0; font-size: 16px; }
+.sub { color: #93a5ad; font-size: 12px; }
+.close { all: unset; cursor: pointer; color: #93a5ad; font-size: 16px; line-height: 1; padding: 2px 4px; border-radius: 8px; }
+.close:hover { color: #fff; background: rgba(255, 255, 255, .08); }
+.score { display: flex; align-items: center; gap: 12px; margin: 14px 0 10px; }
+.score b { font-size: 34px; line-height: 1; }
+.score .what { color: #93a5ad; font-size: 12px; }
+.split { display: flex; height: 8px; border-radius: 99px; overflow: hidden; background: #37464f; margin-bottom: 10px; }
+.split span { height: 100%; }
+.counts { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; text-align: center; }
+.counts div { padding: 6px 0; border-radius: 10px; background: rgba(255, 255, 255, .05); }
+.counts b { display: block; font-size: 15px; }
+.counts small { display: block; font-size: 10px; color: #93a5ad; line-height: 1.2; }
+.section { color: #93a5ad; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; margin: 14px 0 6px; }
+.move { padding: 8px 10px; border-radius: 12px; background: rgba(255, 255, 255, .05); border-left: 3px solid; margin-bottom: 6px; }
+.move summary { list-style: none; cursor: pointer; }
+.move summary::-webkit-details-marker { display: none; }
+.move .top { display: flex; justify-content: space-between; gap: 8px; }
+.move .top .toggle { color: #93a5ad; font-size: 11px; }
+.move[open] .toggle { transform: rotate(90deg); }
+.move .board { margin-top: 8px; }
+.legend { display: flex; gap: 12px; margin-top: 6px; font-size: 11px; color: #c4d0d6; }
+.legend i { display: inline-block; width: 14px; height: 4px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+.move .better { color: #c4d0d6; font-size: 12px; margin-top: 2px; }
+.move .better b { color: #58cc02; }
+.empty { color: #c4d0d6; padding: 10px; border-radius: 12px; background: rgba(255, 255, 255, .05); }
 `;
 
-export function createReviewCard() {
+export function createReviewCard({ anchor }) {
   const host = document.createElement('knightlingo-review');
   const root = host.attachShadow({ mode: 'closed' });
-  root.innerHTML = `<style>${CSS}</style><div class="card" hidden role="dialog" aria-label="Ulasan permainan">
-    <button aria-label="Tutup">✕</button><div class="body"></div></div>`;
+  root.append(render([['style', CSS], ['div', { class: 'card', hidden: true, role: 'dialog', 'aria-label': 'Game review' }]]));
   document.documentElement.appendChild(host);
   const card = root.querySelector('.card');
-  const body = root.querySelector('.body');
-  root.querySelector('button').addEventListener('click', () => { card.hidden = true; });
-  const escape = (text) => String(text).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  /** Below the dock when there is room, otherwise beside it; top right without a dock. */
+  function place() {
+    const dock = anchor();
+    const margin = 12, vw = window.innerWidth, vh = window.innerHeight;
+    let left = vw - WIDTH - 16, top = 16;
+    if (dock) {
+      const below = vh - dock.bottom - margin - 16;
+      if (below >= 260) { left = dock.left; top = dock.bottom + margin; }
+      else {
+        left = dock.left - WIDTH - margin >= 0 ? dock.left - WIDTH - margin : dock.right + margin;
+        top = dock.top;
+      }
+    }
+    left = Math.max(8, Math.min(vw - WIDTH - 8, left));
+    top = Math.max(8, Math.min(vh - 200, top));
+    card.style.left = left + 'px';
+    card.style.top = top + 'px';
+    card.style.maxHeight = (vh - top - 16) + 'px';
+  }
+  window.addEventListener('resize', () => { if (!card.hidden) place(); });
 
   return {
     visible: () => !card.hidden,
     hide() { card.hidden = true; },
     destroy() { host.remove(); },
     show(summary, finished) {
-      const rows = Object.entries(GRADES).map(([kind, g]) =>
-        `<span class="${g.dot}">${g.icon} ${g.label}</span><span>${summary.counts[kind]}</span>`).join('');
-      const worst = summary.worst.length
-        ? `<ol>${summary.worst.map((m) => `<li><span class="${GRADES[m.kind].dot}">${escape(m.moveLabel)} ${escape(m.san)} ${GRADES[m.kind].icon}</span>
-            <div class="best">Terbaik: ${escape(m.bestSan)} (${formatScore(m.before)}) · setelah langkahmu ${formatScore(m.after)}</div></li>`).join('')}</ol>`
-        : '<div class="empty">Tidak ada kesalahan berarti. Mantap!</div>';
-      body.innerHTML = `<h2>Ulasan permainan</h2>
-        <div class="sub">${finished ? 'Permainan selesai' : 'Sejauh ini'} · ${summary.total} langkahmu dinilai</div>
-        ${summary.accuracy === null ? '<div class="empty">Belum ada langkah yang dinilai.</div>' : `
-        <div class="accuracy"><b>${summary.accuracy.toFixed(0)}%</b><span>akurasi</span></div>
-        <div class="counts">${rows}</div>
-        <div class="sub">Langkah yang paling perlu dipelajari</div>${worst}`}`;
+      const header = ['header',
+        ['div', { class: 'titles' }, ['h2', 'Game review'],
+          ['div', { class: 'sub' }, `${finished ? 'Game over' : 'So far'} · ${summary.total} of your moves graded`]],
+        ['button', { class: 'close', 'aria-label': 'Close', on: { click: () => { card.hidden = true; } } }, '✕']];
+      let content;
+      if (summary.accuracy === null) {
+        content = ['div', { class: 'empty', style: 'margin-top:12px' }, 'No moves graded yet.', ['br'], 'Turn on 🎓 Learn and play your own moves.'];
+      } else {
+        const accuracy = Math.round(summary.accuracy);
+        const tone = accuracy >= 80 ? TONES.green : accuracy >= 60 ? TONES.yellow : TONES.red;
+        const kinds = Object.keys(GRADES);
+        const split = kinds.filter((k) => summary.counts[k])
+          .map((k) => ['span', { style: `width:${(100 * summary.counts[k]) / summary.total}%;background:${KIND_COLORS[k]}` }]);
+        const counts = kinds.map((k) => ['div', ['b', { style: `color:${KIND_COLORS[k]}` }, summary.counts[k]], ['small', GRADES[k].label]]);
+        const worst = summary.worst.length
+          ? summary.worst.map((m, i) => ['details', { class: 'move', style: `border-color:${KIND_COLORS[m.kind]}`, open: i === 0 },
+            ['summary',
+              ['div', { class: 'top' },
+                ['span', ['span', { class: 'toggle' }, '▸'], ` ${m.moveLabel} ${m.san}`],
+                ['span', { style: `color:${KIND_COLORS[m.kind]}` }, `${GRADES[m.kind].icon} ${GRADES[m.kind].label}`]],
+              ['div', { class: 'better' }, 'Better: ', ['b', m.fen ? moveWords(m.fen, m.bestUci) : m.bestSan],
+                ` · ${formatScore(m.before)} → ${formatScore(m.after)}`]],
+            m.fen && m.uci && m.bestUci && [
+              ['div', { class: 'board' }, miniBoard(m.fen, { whiteBottom: m.whiteBottom !== false, size: 244, arrows: [
+                { from: m.uci.slice(0, 2), to: m.uci.slice(2, 4), color: ARROW_COLORS.played },
+                { from: m.bestUci.slice(0, 2), to: m.bestUci.slice(2, 4), color: ARROW_COLORS.better }] })],
+              ['div', { class: 'legend' },
+                ['span', ['i', { style: `background:${ARROW_COLORS.played}` }], 'Your move'],
+                ['span', ['i', { style: `background:${ARROW_COLORS.better}` }], 'Better move']]]])
+          : ['div', { class: 'empty' }, 'No real mistakes. Nicely played!'];
+        content = [
+          ['div', { class: 'score' }, ['b', { style: `color:${tone}` }, `${accuracy}%`], ['div', { class: 'what' }, 'accuracy', ['br'], 'against Stockfish']],
+          ['div', { class: 'split' }, ...split], ['div', { class: 'counts' }, ...counts],
+          ['div', { class: 'section' }, 'Moves to learn from · tap to see the board'], worst];
+      }
+      mount(card, [header, content]);
       card.hidden = false;
+      place();
     },
   };
 }

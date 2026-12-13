@@ -1,0 +1,8 @@
+{
+  "placement": "r1b2rk1/pp1p1ppp/2p2n2/2b5/3nP3/4NP2/PPP3PP/RNB1KB1R",
+  "whiteBottom": true,
+  "highlight": "c6",
+  "verified": true,
+  "source": "Firefox 162 board canvas (606 px, squares 60.5 px), dark mode, PvP, you White, mid-game; last-move tint on c6 bled into empty c7 and b6",
+  "known": []
+}

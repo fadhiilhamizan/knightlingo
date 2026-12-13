@@ -2,7 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Chess } from 'chess.js';
-import { Review, findMoves, formatScore, grade, lineOf, negate, sanOf, terminalScore, verdictText, winChance } from '../src/coach.js';
+import { Review, findMoves, formatScore, grade, lineOf, negate, sanOf, terminalScore, verdictCard, moveWords, winChance } from '../src/coach.js';
+import { miniBoard } from '../src/miniboard.js';
 
 const after = (fen, ...sans) => { const b = new Chess(fen); for (const s of sans) b.move(s); return b.fen(); };
 const START = new Chess().fen();
@@ -76,13 +77,33 @@ test('names the engine move and its line in SAN', () => {
   assert.equal(lineOf(black, 'zz'), '');
 });
 
-test('the verdict tells the best move when the player missed it', () => {
-  const text = verdictText({ kind: 'blunder', san: 'Qh5', bestSan: 'Nf3', before: { cp: 30 }, after: { cp: -350 }, line: '2. Nf3 Nc6' });
-  assert.equal(text.label, '?? Blunder · Qh5');
-  assert.match(text.detail, /Terbaik: Nf3 \(\+0\.3\)/);
-  assert.match(text.detail, /Setelah langkahmu: -3\.5/);
-  assert.equal(text.dot, 'red');
-  assert.match(verdictText({ kind: 'best', san: 'Nf3', bestSan: 'Nf3', after: { cp: 30 } }).detail, /Sama dengan pilihan Stockfish/);
+test('the verdict shows the better move in words and on a diagram', () => {
+  const fen = after(START, 'e4', 'e5');
+  const card = verdictCard({ kind: 'blunder', san: 'Qh5', uci: 'd1h5', moveLabel: '2.', bestSan: 'Nf3', bestUci: 'g1f3', fen,
+    before: { cp: 30 }, after: { cp: -350 }, line: '2. Nf3 Nc6' }, 'Your last move', true);
+  assert.deepEqual(card.badge, { text: '?? Blunder', tone: 'red' });
+  assert.equal(card.title, '2. Qh5');
+  assert.equal(card.note, 'Better: Knight g1 → f3');
+  assert.equal(card.board.fen, fen);
+  assert.deepEqual(card.board.arrows.map((a) => a.from + a.to), ['d1h5', 'g1f3'], 'your move, then the better one');
+  assert.deepEqual(card.rows, [['Eval', '+0.3 → -3.5'], ['Best line', '2. Nf3 Nc6']]);
+  assert.match(verdictCard({ kind: 'best', san: 'Nf3', bestSan: 'Nf3', after: { cp: 30 } }).note, /Same move Stockfish picked/);
+});
+
+test('moves are described with piece names', () => {
+  const fen = after(START, 'e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nf6');
+  assert.equal(moveWords(fen, 'f3g5'), 'Knight f3 → g5');
+  assert.equal(moveWords(fen, 'c4f7'), 'Bishop c4 takes pawn on f7');
+  assert.equal(moveWords(fen, 'e1g1'), 'Castle kingside (King e1 → g1)');
+  assert.equal(moveWords('8/P7/8/8/8/8/8/k6K w - - 0 1', 'a7a8q'), 'Pawn a7 → a8, becomes a queen');
+});
+
+test('the diagram follows the board orientation', () => {
+  const line = (whiteBottom) => miniBoard(START, { whiteBottom, size: 80, arrows: [{ from: 'e2', to: 'e4', color: 'red' }] })
+    .find((part) => Array.isArray(part) && part[0] === 'line')[1];
+  // e2 is the 5th file, 2nd rank: bottom area for White, top area for Black.
+  assert.deepEqual([line(true).x1, line(true).y1], [45, 65]);
+  assert.deepEqual([line(false).x1, line(false).y1], [35, 15]);
 });
 
 test('the review sums up accuracy, grades and the worst moves', () => {

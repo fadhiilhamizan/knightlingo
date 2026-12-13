@@ -1,13 +1,14 @@
 // Learning mode: works out which move the player made, grades it against Stockfish, and builds the
 // end-of-game review. Pure logic (chess.js only) so it runs in Node tests too.
 import { Chess } from 'chess.js';
+import { ARROW_COLORS } from './miniboard.js';
 
 /** Grades, best first. Thresholds are drops in winning chances on a -1..1 scale (as Lichess). */
 export const GRADES = {
-  best: { label: 'Terbaik', icon: '✓', dot: 'green' },
-  good: { label: 'Bagus', icon: '✓', dot: 'green' },
-  inaccuracy: { label: 'Kurang tepat', icon: '?!', dot: 'yellow' },
-  mistake: { label: 'Kesalahan', icon: '?', dot: 'yellow' },
+  best: { label: 'Best', icon: '✓', dot: 'green' },
+  good: { label: 'Good', icon: '✓', dot: 'green' },
+  inaccuracy: { label: 'Inaccuracy', icon: '?!', dot: 'yellow' },
+  mistake: { label: 'Mistake', icon: '?', dot: 'yellow' },
   blunder: { label: 'Blunder', icon: '??', dot: 'red' },
 };
 
@@ -78,16 +79,45 @@ export function grade({ before, after, played, best }) {
   return { kind, drop, accuracy };
 }
 
-/** Text for the dock after a graded move. */
-export function verdictText(entry) {
+const PIECE_NAMES = { p: 'Pawn', n: 'Knight', b: 'Bishop', r: 'Rook', q: 'Queen', k: 'King' };
+
+/** A move in words a beginner can follow: "Knight g1 → f3", "Bishop takes knight on c6". */
+export function moveWords(fen, uci) {
+  let move;
+  try { move = new Chess(fen).move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] }); } catch { return uci; }
+  if (move.flags.includes('k')) return 'Castle kingside (King ' + move.from + ' → ' + move.to + ')';
+  if (move.flags.includes('q')) return 'Castle queenside (King ' + move.from + ' → ' + move.to + ')';
+  const piece = PIECE_NAMES[move.piece];
+  let text = move.captured
+    ? `${piece} ${move.from} takes ${PIECE_NAMES[move.captured].toLowerCase()} on ${move.to}`
+    : `${piece} ${move.from} → ${move.to}`;
+  if (move.promotion) text += `, becomes a ${PIECE_NAMES[move.promotion].toLowerCase()}`;
+  return text;
+}
+
+/**
+ * The dock card for a graded move: a coloured grade badge, the move, and for a missed move a
+ * diagram of the position before it with the player's move (red) and the better one (green).
+ */
+export function verdictCard(entry, caption, whiteBottom = true) {
   const g = GRADES[entry.kind];
-  const label = `${g.icon} ${g.label} · ${entry.san}`;
-  const detail = entry.kind === 'best'
-    ? (entry.san === entry.bestSan ? 'Sama dengan pilihan Stockfish.' : 'Sama kuatnya dengan pilihan Stockfish.')
-      + `\nNilai posisi: ${formatScore(entry.after)}`
-    : `Terbaik: ${entry.bestSan} (${formatScore(entry.before)})\nSetelah langkahmu: ${formatScore(entry.after)}`
-      + (entry.line ? `\nLanjutan terbaik: ${entry.line}` : '');
-  return { label, detail, dot: g.dot };
+  const card = { caption, badge: { text: `${g.icon} ${g.label}`, tone: g.dot }, title: `${entry.moveLabel || ''} ${entry.san}`.trim() };
+  if (entry.kind === 'best') {
+    card.note = entry.san === entry.bestSan ? 'Same move Stockfish picked.' : 'As strong as Stockfish’s pick.';
+    card.rows = [['Eval', formatScore(entry.after)]];
+    return card;
+  }
+  card.note = `Better: ${entry.fen ? moveWords(entry.fen, entry.bestUci) : entry.bestSan}`;
+  if (entry.fen && entry.uci && entry.bestUci) {
+    card.board = { fen: entry.fen, whiteBottom, size: 252, arrows: [
+      { from: entry.uci.slice(0, 2), to: entry.uci.slice(2, 4), color: ARROW_COLORS.played },
+      { from: entry.bestUci.slice(0, 2), to: entry.bestUci.slice(2, 4), color: ARROW_COLORS.better },
+    ] };
+    card.legend = [['Your move', ARROW_COLORS.played], ['Better move', ARROW_COLORS.better]];
+  }
+  card.rows = [['Eval', `${formatScore(entry.before)} → ${formatScore(entry.after)}`]];
+  if (entry.line) card.rows.push(['Best line', entry.line]);
+  return card;
 }
 
 /** The moves graded in one game, and their summary. */

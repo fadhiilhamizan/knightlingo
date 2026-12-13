@@ -1,8 +1,8 @@
-# Knightlingo for Chrome
+# Knightlingo for Chrome and Firefox
 
 *Chess tips for Duolingo. Knightlingo is an independent project, not affiliated with Duolingo.*
 
-The Chrome version of the Android app: same board reading, tracking, Stockfish tips, dock and
+The browser version of the Android app, for Chrome and Firefox: same board reading, tracking, Stockfish tips, dock and
 Auto-play, running on Duolingo's web chess (`duolingo.com/chess-matches`).
 
 | Android app | Extension |
@@ -11,7 +11,7 @@ Auto-play, running on Duolingo's web chess (`duolingo.com/chess-matches`).
 | `BoardVision.java` + `pieces.bin` | `src/vision.js`, same algorithm and templates |
 | `GameTracker.java` (chesslib) | `src/tracker.js` (chess.js) |
 | `MoveTip.java`, `AutoPlay.java` | `src/movetip.js`, `src/autoplay.js` |
-| Stockfish binary | Stockfish 19 lite (WASM) in an offscreen document (`src/offscreen.js`) |
+| Stockfish binary | Stockfish 19 lite (WASM) in a worker (`src/engine.js`), hosted by an offscreen document in Chrome and by the background page in Firefox |
 | Accessibility taps | Pointer events dispatched on the board canvas |
 | Floating dock, `ArrowView` | `src/dock.js`, `src/arrow.js` |
 
@@ -22,9 +22,21 @@ npm install
 npm run build
 ```
 
-Then in Chrome: open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked**, and
-pick the `extension/dist` folder. Open a chess match on duolingo.com; the dock appears at the top
-right. The toolbar icon (or a long press on ♞) hides and shows the dock.
+The build writes two folders from the same sources: `dist/` for Chrome and `dist-firefox/` for
+Firefox. Only the background entry (`src/background.js` / `src/background-firefox.js`) and the
+manifest differ; the Firefox manifest is derived from `static/manifest.json` in `build.mjs`.
+
+**Chrome:** open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked**, and
+pick the `extension/dist` folder.
+
+**Firefox (140 or newer):** open `about:debugging#/runtime/this-firefox`, choose **Load Temporary
+Add-on…**, and pick `extension/dist-firefox/manifest.json`. A temporary add-on is removed when
+Firefox closes; a permanent install needs the add-on signed by Mozilla (an unlisted AMO upload).
+If the dock does not appear, open the extensions menu (puzzle icon), and allow Knightlingo
+on www.duolingo.com. After a rebuild, press **Reload** on the add-on in `about:debugging`.
+
+Open a chess match on duolingo.com; the dock appears at the top right. The toolbar icon (or a long
+press on ♞) hides and shows the dock.
 
 ## Test
 
