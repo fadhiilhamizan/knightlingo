@@ -1,0 +1,108 @@
+package io.github.swarnimbandekar.knightlingo;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * What the dock's card and the review show, as plain data: built and tested without Android, then
+ * drawn by TipService and ReviewSheet. Kept in step with verdictCard/opponentBlock in coach.js.
+ * Tones are names (green, yellow, red, blue, purple) that the UI maps to colours.
+ */
+final class CoachCards {
+    private CoachCards() {}
+
+    static final String PLAYED = "red", BETTER = "green";
+
+    record Arrow(String from, String to, String tone) {}
+    record Diagram(String fen, boolean whiteBottom, List<Arrow> arrows) {}
+    record Legend(String name, String tone) {}
+
+    /** One block of the card. Any field may be null (rows and legend may be empty). */
+    record Card(String caption, String badge, String badgeTone, String title, String note,
+                Diagram diagram, List<Legend> legend, List<String[]> rows) {}
+
+    private static final String[] GLYPHS = {"Pawn", "♟", "Knight", "♞", "Bishop", "♝", "Rook", "♜", "Queen", "♛", "King", "♚", "Castle", "♚"};
+
+    /** A piece glyph for the start of a move in words ("Knight g1 → f3" gets ♞). */
+    static String glyph(String words) {
+        for (int i = 0; i < GLYPHS.length; i += 2) if (words.startsWith(GLYPHS[i])) return GLYPHS[i + 1];
+        return "";
+    }
+
+    /** The move in words with its piece glyph: "♞ Knight g1 → f3". */
+    static String moveLine(String fen, String uci) {
+        String words = Coach.moveWords(fen, uci);
+        String glyph = glyph(words);
+        return glyph.isEmpty() ? words : glyph + " " + words;
+    }
+
+    private static String title(Coach.Entry entry) {
+        return ((entry.moveLabel() == null ? "" : entry.moveLabel() + " ") + entry.san()).trim();
+    }
+
+    private static String better(Coach.Entry entry) {
+        return entry.fen() != null ? Coach.moveWords(entry.fen(), entry.bestUci()) : entry.bestSan();
+    }
+
+    /**
+     * The card for a graded move of the player: a coloured grade, the move, and for a missed move a
+     * diagram of the position before it with the move played (red) and the better one (green).
+     */
+    static Card verdict(Coach.Entry entry, String caption) {
+        Coach.Kind kind = entry.kind();
+        String badge = kind.icon + " " + kind.label;
+        if (kind == Coach.Kind.BEST) {
+            String note = entry.san().equals(entry.bestSan()) ? "Same move Stockfish picked." : "As strong as Stockfish’s pick.";
+            List<String[]> rows = new ArrayList<>();
+            rows.add(new String[]{"Eval", Coach.formatScore(entry.after())});
+            return new Card(caption, badge, kind.tone, title(entry), note, null, List.of(), rows);
+        }
+        Diagram diagram = null;
+        List<Legend> legend = List.of();
+        if (entry.fen() != null && entry.uci() != null && entry.bestUci() != null) {
+            diagram = new Diagram(entry.fen(), entry.whiteBottom(), List.of(
+                    new Arrow(entry.uci().substring(0, 2), entry.uci().substring(2, 4), PLAYED),
+                    new Arrow(entry.bestUci().substring(0, 2), entry.bestUci().substring(2, 4), BETTER)));
+            legend = List.of(new Legend(entry.opponent() ? "Their move" : "Your move", PLAYED), new Legend("Better move", BETTER));
+        }
+        List<String[]> rows = new ArrayList<>();
+        rows.add(new String[]{"Eval", Coach.formatScore(entry.before()) + " → " + Coach.formatScore(entry.after())});
+        if (entry.line() != null && !entry.line().isEmpty()) rows.add(new String[]{"Best line", entry.line()});
+        return new Card(caption, badge, kind.tone, title(entry), "Better: " + better(entry), diagram, legend, rows);
+    }
+
+    /**
+     * A short block about the opponent's last move: its grade, what was better for them, and a nudge
+     * to look for the punishment when they slipped.
+     */
+    static Card opponent(Coach.Entry entry) {
+        Coach.Kind kind = entry.kind();
+        String note;
+        if (kind == Coach.Kind.BEST || kind == Coach.Kind.GOOD) note = "A solid move.";
+        else {
+            note = "Better for them: " + better(entry);
+            if (kind == Coach.Kind.MISTAKE || kind == Coach.Kind.BLUNDER) note += "\nThey slipped. Look for a way to punish it!";
+        }
+        return new Card("Opponent’s last move", kind.icon + " " + kind.label, kind.tone, title(entry), note, null, List.of(), List.of());
+    }
+
+    /** One line for the dock's second row: "?? Blunder 2. Qh5 · Better: Knight g1 → f3". */
+    static String verdictLine(Coach.Entry entry) {
+        String head = entry.kind().icon + " " + entry.kind().label + " " + title(entry);
+        return entry.kind() == Coach.Kind.BEST ? head : head + " · Better: " + better(entry);
+    }
+
+    /** The card for Hint: the best move in words, why, and the line Stockfish expects. */
+    static Card tip(String fen, MoveTip.Tip tip, StockfishEngine.Result result) {
+        List<String[]> rows = new ArrayList<>();
+        if (result != null && result.score() != null) rows.add(new String[]{"Eval", Coach.formatScore(result.score())});
+        String line = result == null ? "" : Coach.lineOf(fen, result.variation(), 4);
+        if (!line.isEmpty()) rows.add(new String[]{"Line", line});
+        return new Card("Best move · follow the arrow", null, null, moveLine(fen, tip.move()), tip.feature(), null, List.of(), rows);
+    }
+
+    /** A plain card holding one note. */
+    static Card note(String text) {
+        return new Card(null, null, null, null, text, null, List.of(), List.of());
+    }
+}

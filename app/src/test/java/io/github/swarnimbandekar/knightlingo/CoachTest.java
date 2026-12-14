@@ -51,9 +51,18 @@ public class CoachTest {
         return new BoardVision.Observation(0, 100, 800, cells, 0);
     }
 
+    /** Same as {@link #observation(String, boolean)}, with the last-move tint on {@code highlight}. */
+    private static BoardVision.Observation observation(String fen, boolean whiteBottom, String highlight) {
+        BoardVision.Observation plain = observation(fen, whiteBottom);
+        int file = highlight.charAt(0) - 'a', rank = highlight.charAt(1) - '0';
+        int tint = whiteBottom ? (8 - rank) * 8 + file : (rank - 1) * 8 + 7 - file;
+        return new BoardVision.Observation(0, 100, 800, plain.cells(), 0, -1, 0, tint);
+    }
+
+    /** Feeds the same frame until the tracker confirms it (a new game waits about two seconds). */
     private static void accept(GameTracker tracker, BoardVision.Observation observation) {
-        tracker.accept(observation);
-        assertTrue(tracker.accept(observation));
+        for (int i = 0; i < 8; i++) if (tracker.accept(observation)) return;
+        fail("tracker never confirmed the frame: " + tracker.lastEvent);
     }
 
     @Test public void readsActualBlackPerspectiveAfterE4() throws Exception {
@@ -63,7 +72,7 @@ public class CoachTest {
         assertEquals(E4, result.placement(false));
         GameTracker tracker = new GameTracker();
         assertFalse(tracker.accept(result));
-        assertTrue(tracker.accept(result));
+        accept(tracker, result);
         assertFalse(tracker.whiteBottom());
         assertTrue(tracker.myTurn());
         assertEquals("b", tracker.fen().split(" ")[1]);
@@ -89,7 +98,7 @@ public class CoachTest {
         assertTrue("The board begins below the avatar", Math.abs(result.top() - 414) <= 2);
         GameTracker tracker = new GameTracker();
         assertFalse(tracker.accept(result));
-        assertTrue(tracker.accept(result));
+        accept(tracker, result);
         assertFalse(tracker.whiteBottom());
         assertTrue(tracker.myTurn());
         AutoPlay auto = new AutoPlay();
@@ -289,8 +298,7 @@ public class CoachTest {
             assertEquals(E4, selected.placement(false));
             assertEquals("The selected source is e7 on a black-oriented board", 51, selected.selectedCell());
             GameTracker tracker = new GameTracker();
-            tracker.accept(selected);
-            assertTrue(tracker.accept(selected));
+            accept(tracker, selected);
             assertTrue(tracker.myTurn());
             assertFalse(tracker.whiteBottom());
         }
@@ -382,5 +390,77 @@ public class CoachTest {
         assertFalse(tracker.accept(observation(board.getFen(), true)));
         assertNull(tracker.fen());
         assertNull(MoveTip.explain(new Board().getFen(), new StockfishEngine.Result("e2e5", "", 20)));
+    }
+
+    // ---- Kept in step with extension/test/port.test.js -----------------------------------------
+
+    @Test public void freshConnectionStartsMidGameTakingTheTurnFromTheLastMoveTint() {
+        Board board = new Board();
+        for (String san : new String[]{"e4", "e5", "Nf3", "Nc6"}) board.doMove(san);
+        for (boolean whiteBottom : new boolean[]{true, false}) {
+            GameTracker tracker = new GameTracker();
+            BoardVision.Observation seen = observation(board.getFen(), whiteBottom, "c6");
+            assertFalse(tracker.accept(seen));
+            assertFalse("waits for a third identical frame", tracker.accept(seen));
+            assertTrue(tracker.accept(seen));
+            assertEquals("midgame", tracker.lastEvent);
+            assertEquals(whiteBottom, tracker.whiteBottom());
+            String[] expected = board.getFen().split(" "), actual = tracker.fen().split(" ");
+            assertEquals(expected[0] + " " + expected[1], actual[0] + " " + actual[1]);
+            assertEquals(whiteBottom, tracker.myTurn());
+        }
+    }
+
+    @Test public void pvpBoardDrawnWhiteSideDownBeforeTurningIsNotTrustedTooEarly() {
+        String start = new Board().getFen();
+        GameTracker tracker = new GameTracker();
+        // Duolingo first shows the default orientation for a moment...
+        for (int i = 0; i < 3; i++) assertFalse(tracker.accept(observation(start, true)));
+        assertEquals("new-game-settling", tracker.lastEvent);
+        // ...then turns the board to the player's colour, which is what the tracker must settle on.
+        accept(tracker, observation(start, false));
+        assertFalse(tracker.whiteBottom());
+        assertFalse(tracker.myTurn());
+    }
+
+    @Test public void freshConnectionKeepsCastlingRightsWhileKingAndRookAreHome() {
+        Board board = new Board();
+        for (String san : new String[]{"e4", "c5", "Nf3", "Nc6", "Bc4", "Nf6", "Nc3"}) board.doMove(san);
+        GameTracker tracker = new GameTracker();
+        BoardVision.Observation seen = observation(board.getFen(), false, "c3");
+        for (int i = 0; i < 3; i++) tracker.accept(seen);
+        assertEquals("KQkq", tracker.fen().split(" ")[2]);
+    }
+
+    @Test public void freshConnectionNeverGuessesWhoseTurnItIsWithoutTheTint() {
+        Board board = new Board();
+        for (String san : new String[]{"e4", "e5", "Nf3", "Nc6"}) board.doMove(san);
+        GameTracker tracker = new GameTracker();
+        for (int i = 0; i < 6; i++) assertFalse(tracker.accept(observation(board.getFen(), true)));
+        assertNull(tracker.fen());
+        assertEquals("midgame-turn-unclear", tracker.lastEvent);
+    }
+
+    @Test public void freshConnectionTakesTheEnPassantSquareFromATintedDoublePawnStep() {
+        Board board = new Board();
+        board.loadFromFen("4k3/8/8/8/5p2/8/4P3/4K3 w - - 0 1");
+        board.doMove("e4");
+        GameTracker tracker = new GameTracker();
+        BoardVision.Observation seen = observation(board.getFen(), true, "e4");
+        for (int i = 0; i < 3; i++) tracker.accept(seen);
+        assertEquals("e3", tracker.fen().split(" ")[3]);
+    }
+
+    @Test public void engineInfoLinesGiveScoreAndVariation() {
+        StockfishEngine.Info info = StockfishEngine.parseInfo(
+                "info depth 18 seldepth 24 multipv 1 score cp -35 nodes 1 nps 1 time 1 pv e7e5 g1f3 b8c6");
+        assertEquals(18, info.depth());
+        assertEquals("e7e5 g1f3 b8c6", info.variation());
+        assertEquals(StockfishEngine.Score.centipawns(-35), info.score());
+        StockfishEngine.Info mate = StockfishEngine.parseInfo("info depth 9 score mate -2 nodes 5 pv h7h6 d1h5");
+        assertTrue(mate.score().isMate());
+        assertEquals(Integer.valueOf(-2), mate.score().mate());
+        assertNull("bound lines are partial", StockfishEngine.parseInfo("info depth 12 score cp 40 lowerbound nodes 1 pv e2e4"));
+        assertNull(StockfishEngine.parseInfo("info string NNUE evaluation enabled"));
     }
 }

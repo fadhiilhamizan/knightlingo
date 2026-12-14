@@ -9,9 +9,26 @@ import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 final class StockfishEngine implements Closeable {
-    record Result(String move, String variation, int depth) {}
+    /**
+     * The engine's evaluation from the side to move: centipawns, or mate in N moves when {@code mate}
+     * is set (a negative N: the side to move is being mated). Same shape as the extension's score.
+     */
+    record Score(int cp, Integer mate) {
+        static Score centipawns(int cp) { return new Score(cp, null); }
+        static Score mateIn(int moves) { return new Score(0, moves); }
+        boolean isMate() { return mate != null; }
+    }
+    /** {@code score} is null when the engine reported none. */
+    record Result(String move, String variation, int depth, Score score) {
+        Result(String move, String variation, int depth) { this(move, variation, depth, null); }
+    }
+    /** What one {@code info} line adds to a search in progress. */
+    record Info(int depth, String variation, Score score) {}
+    private static final Pattern SCORE = Pattern.compile(" score (cp|mate) (-?\\d+)");
     private final LinkedBlockingQueue<String> lines = new LinkedBlockingQueue<>(1024);
     private final Process process;
     private final OutputStreamWriter input;
@@ -52,17 +69,37 @@ final class StockfishEngine implements Closeable {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
         String variation = "";
         int depth = 0;
+        Score score = null;
         while (!closed && System.nanoTime() < deadline) {
             String line = lines.poll(200, TimeUnit.MILLISECONDS);
             if (line == null) continue;
-            if (line.startsWith("bestmove ")) return new Result(line.split(" ")[1], variation, depth);
-            if (line.startsWith("info depth ") && line.contains(" pv ")) {
-                String[] words = line.split(" ");
-                depth = Integer.parseInt(words[2]);
-                variation = line.substring(line.indexOf(" pv ") + 4);
+            if (line.startsWith("bestmove ")) return new Result(line.split(" ")[1], variation, depth, score);
+            Info info = parseInfo(line);
+            if (info != null) {
+                depth = info.depth();
+                variation = info.variation();
+                if (info.score() != null) score = info.score();
             }
         }
         throw new IOException("Stockfish search timed out");
+    }
+
+    /**
+     * Reads a principal-variation {@code info} line. Bound lines are partial results of an aborted
+     * window; the next exact line replaces them, so they are skipped. Returns null for other lines.
+     */
+    static Info parseInfo(String line) {
+        if (!line.startsWith("info depth ") || !line.contains(" pv ")) return null;
+        if (line.contains(" upperbound ") || line.contains(" lowerbound ")) return null;
+        int depth;
+        try { depth = Integer.parseInt(line.split(" ")[2]); } catch (NumberFormatException error) { return null; }
+        Matcher found = SCORE.matcher(line);
+        Score score = null;
+        if (found.find()) {
+            int value = Integer.parseInt(found.group(2));
+            score = found.group(1).equals("cp") ? Score.centipawns(value) : Score.mateIn(value);
+        }
+        return new Info(depth, line.substring(line.indexOf(" pv ") + 4), score);
     }
 
     private void command(String line) throws IOException {

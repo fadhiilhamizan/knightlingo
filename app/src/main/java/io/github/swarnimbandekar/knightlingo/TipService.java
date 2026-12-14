@@ -36,6 +36,7 @@ import android.widget.TextView;
 import java.nio.ByteBuffer;
 import java.io.File;
 import java.io.IOException;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -48,6 +49,8 @@ public final class TipService extends Service {
     private static final String CHANNEL = "chesstip_capture";
     static volatile boolean running;
     static volatile boolean tipOn;
+    /** Learn mode: grades the player's moves and the opponent's; remembered between connections. */
+    static volatile boolean learnOn;
     static volatile boolean autoPlaying;
     static volatile long frames;
     static volatile int frameWidth;
@@ -64,6 +67,12 @@ public final class TipService extends Service {
     private LinearLayout panel;
     private Button toggle;
     private Button autoButton;
+    private Button learnButton;
+    private Button reviewButton;
+    /** The dock's second layer, below the buttons: the full card when the status is tapped. */
+    private LinearLayout cardBody;
+    private Object cardKey;
+    private ReviewSheet reviewSheet;
     private TextView frameLabel;
     private ArrowView arrow;
     private WindowManager.LayoutParams panelParams;
@@ -86,8 +95,11 @@ public final class TipService extends Service {
     private final ExecutorService engineWorker = Executors.newSingleThreadExecutor();
     private final AtomicBoolean analyzing = new AtomicBoolean();
     private volatile StockfishEngine engine;
-    private record Analysis(String fen, MoveTip.Tip tip) {}
-    private volatile Analysis cached;
+    /** Engine analyses and the learning-mode state (grades, review) for this connection. */
+    private final LearnSession session = new LearnSession();
+    /** A finished game's review waiting to be shown; shown by the dock in Learn mode. */
+    volatile LearnSession.Finished reviewToShow;
+    private volatile long engineRetryAt;
     private TextView reasonLabel;
     private boolean expanded;
     private volatile boolean capturedVisible = true;
@@ -173,6 +185,7 @@ public final class TipService extends Service {
             frameHeight = 0;
             frameHasContent = false;
             tipOn = false;
+            learnOn = getSharedPreferences("settings", MODE_PRIVATE).getBoolean("learnOn", false);
             autoPlaying = false;
             lastError = null;
             coachStatus = "Waiting for the first screen";
@@ -316,7 +329,8 @@ public final class TipService extends Service {
                     || Math.abs(captureHeight - (screen.height() - insets.top)) <= 3 ? insets.top : 0;
             observation = new BoardVision.Observation(Math.round(observation.left() * scale),
                     Math.round(observation.top() * scale) + offset, Math.round(observation.size() * scale),
-                    observation.cells(), observation.error(), observation.selectedCell(), observation.uncertain());
+                    observation.cells(), observation.error(), observation.selectedCell(), observation.uncertain(),
+                    observation.highlight());
         }
         observedAt = SystemClock.elapsedRealtime();
         reliable = tracker.accept(observation);
@@ -325,7 +339,7 @@ public final class TipService extends Service {
             autoPosition = null;
             coachStatus = observation == null ? "Reading the board" : "Confirming the move sequence";
             coachDetail = observation == null ? "Close anything covering\nthe board" : "Connect from the first screen\nof a new game";
-            String issue = observation == null ? vision.lastIssue : "Stabilizing the board or confirming legal moves";
+            String issue = observation == null ? vision.lastIssue : "Stabilizing the board or confirming legal moves (" + tracker.lastEvent + ")";
             long now = SystemClock.elapsedRealtime();
             if (!issue.equals(visionIssue) || now - lastVisionIssueAt > 5000) {
                 Log.i(TAG, "BOARD_WAIT " + issue + " reads=" + boardReads + " readMs=" + readMillis);
@@ -342,39 +356,52 @@ public final class TipService extends Service {
         myTurn = tracker.myTurn();
         String fen = tracker.fen();
         if (!fen.equals(observedFen)) {
+            String previous = observedFen;
             observedFen = fen;
             observedTerminal = tracker.terminal();
             getSharedPreferences("game", MODE_PRIVATE).edit().putString("fen", fen).putBoolean("whiteBottom", observedWhiteBottom).apply();
-            Log.i(TAG, "BOARD_CONFIRMED " + tracker.sideName() + " " + fen);
+            Log.i(TAG, "BOARD_CONFIRMED " + tracker.sideName() + " " + fen + " event=" + tracker.lastEvent);
+            session.onPosition(previous, fen, tracker.lastEvent, observedWhiteBottom, learnOn, autoPlaying);
+            checkReview();
         }
         coachStatus = observedTerminal ? "Game over" : myTurn ? "Your turn" : "Opponent’s turn";
         coachDetail = "";
         autoPosition = new AutoPlay.Position(fen, observedWhiteBottom, myTurn, observedAt,
                 observation.left(), observation.top(), observation.size(), observation.selectedCell(), observedTerminal);
         main.post(this::showCurrentTip);
-        if ((tipOn || autoPlaying) && myTurn && !observedTerminal) requestAnalysis();
+        requestAnalysis();
     }
 
+    /** The analysis of the confirmed position, if the engine has finished it. */
+    private LearnSession.Analysis current() {
+        LearnSession.Analysis analysis = session.analysis(observedFen);
+        return analysis == null || analysis.tip() == null ? null : analysis;
+    }
+
+    /**
+     * Sends the next due position to the engine, one at a time: the player's turn first (for Hint,
+     * Learn and Auto-play), then the positions Learn mode still needs to grade moves.
+     */
     private void requestAnalysis() {
-        String fen = observedFen;
-        Analysis previous = cached;
-        if (!running || !reliable || !myTurn || fen == null || previous != null && fen.equals(previous.fen()) || !analyzing.compareAndSet(false, true)) return;
+        if (!running || SystemClock.elapsedRealtime() < engineRetryAt) return;
+        String fen = session.wanted(observedFen, reliable, myTurn, observedTerminal, tipOn || learnOn || autoPlaying);
+        if (fen == null || !analyzing.compareAndSet(false, true)) return;
         engineWorker.execute(() -> {
             try {
                 if (engine == null) engine = new StockfishEngine(new File(getApplicationInfo().nativeLibraryDir, "libstockfish.so"));
                 if (releasing) return;
                 StockfishEngine.Result result = engine.analyze(fen);
-                MoveTip.Tip tip = MoveTip.explain(fen, result);
-                if (tip != null && !releasing) {
-                    cached = new Analysis(fen, tip);
-                    lastError = null;
-                    Log.i(TAG, "ENGINE_BESTMOVE " + result.move() + " depth=" + result.depth());
-                } else if (!releasing) {
-                    Log.w(TAG, "ENGINE_NO_TIP move=" + result.move() + " fen=" + fen);
-                }
+                if (releasing) return;
+                LearnSession.Analysis analysis = session.store(fen, result);
+                lastError = null;
+                if (analysis.tip() != null) Log.i(TAG, "ENGINE_BESTMOVE " + result.move() + " depth=" + result.depth()
+                        + " score=" + Coach.formatScore(result.score()));
+                else Log.w(TAG, "ENGINE_NO_TIP move=" + result.move() + " fen=" + fen);
+                logGrades();
             } catch (IOException | InterruptedException | RuntimeException error) {
                 if (!releasing) {
                     lastError = "Engine hiccup · Retrying";
+                    engineRetryAt = SystemClock.elapsedRealtime() + 1500;
                     Log.e(TAG, "ENGINE_ERROR", error);
                     // A timed-out or crashed engine may still emit stale output; start a clean one next time.
                     if (engine != null) { engine.close(); engine = null; }
@@ -382,17 +409,58 @@ public final class TipService extends Service {
             } finally {
                 analyzing.set(false);
                 if (releasing && engine != null) engine.close();
-                main.post(() -> { runAuto(); showCurrentTip(); });
+                main.post(() -> { checkReview(); runAuto(); showCurrentTip(); requestAnalysis(); });
             }
         });
+    }
+
+    private Coach.Entry loggedVerdict, loggedOpponentVerdict;
+
+    /** Logs each new grade once (the dock shows them from Phase 3 on). */
+    private void logGrades() {
+        Coach.Entry mine = session.verdict(), theirs = session.opponentVerdict();
+        if (mine != null && mine != loggedVerdict) {
+            loggedVerdict = mine;
+            Log.i(TAG, "GRADED " + mine.moveLabel() + " " + mine.san() + " " + mine.kind() + " best=" + mine.bestSan()
+                    + " drop=" + String.format(java.util.Locale.ROOT, "%.3f", mine.drop()));
+        }
+        if (theirs != null && theirs != loggedOpponentVerdict) {
+            loggedOpponentVerdict = theirs;
+            Log.i(TAG, "GRADED_OPPONENT " + theirs.moveLabel() + " " + theirs.san() + " " + theirs.kind() + " best=" + theirs.bestSan());
+        }
+    }
+
+    /** Takes the finished game's review once it is complete, for the dock to show. */
+    private void checkReview() {
+        LearnSession.Finished due = session.reviewDue(auto.waitingForNextGame());
+        if (due == null) return;
+        reviewToShow = due;
+        main.post(() -> {
+            LearnSession.Finished review = reviewToShow;
+            reviewToShow = null;
+            if (review != null && reviewSheet != null && running && !releasing) reviewSheet.show(review, true, "Game review");
+        });
+        Log.i(TAG, "REVIEW_READY moves=" + due.mine().total() + " accuracy=" + due.mine().accuracy()
+                + " opponentAccuracy=" + due.opponent().accuracy());
+    }
+
+    /** Learn mode on or off; Hint is left as it is, so both can run together. */
+    private void setLearn(boolean enabled) {
+        learnOn = enabled;
+        panelStatus.reset();
+        styleLearnButton();
+        getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("learnOn", enabled).apply();
+        Log.i(TAG, enabled ? "LEARN_ON" : "LEARN_OFF");
+        requestAnalysis();
+        showCurrentTip();
     }
 
     private void showCurrentTip() {
         if (!running || releasing || frameLabel == null) return;
         long now = SystemClock.elapsedRealtime();
-        Analysis analysis = cached;
+        LearnSession.Analysis analysis = current();
         boolean fresh = now - observedAt < 1500;
-        boolean ready = tipOn && reliable && fresh && myTurn && inputWait.isEmpty() && analysis != null && observedFen != null && observedFen.equals(analysis.fen());
+        boolean ready = tipOn && reliable && fresh && myTurn && inputWait.isEmpty() && analysis != null;
         boolean waiting = auto.enabled() && (!inputWait.isEmpty() || auto.waitingForBoard() || auto.waitingForMove());
         AutoPlay.Position position = autoPosition;
         ChessTouchService touch = ChessTouchService.current();
@@ -405,20 +473,23 @@ public final class TipService extends Service {
                 && now - position.seenAt() < 1500
                 && (touch == null || position.seenAt() > windowAt);
         String players = colorsKnown ? (position.whiteBottom() ? "♔ " : "♚ ") : "";
-        String label = players + (auto.waitingForNextGame() ? "Next game" : waiting ? "Confirming" : coachStatus);
+        boolean learning = learnOn && !auto.enabled() && reliable && !observedTerminal && !ready;
+        String label = players + (auto.waitingForNextGame() ? "Next game" : waiting ? "Confirming"
+                : learning ? (myTurn ? (tipOn ? "Your turn" : "Your turn · guess!") : "Opponent’s turn") : coachStatus);
         String detail = wholeScreenDetected ? "Disconnect, then reconnect with ‘Single app → Duolingo’."
                 : !inputWait.isEmpty() ? inputWait : auto.promotionPending() ? "Confirming the promotion piece.\nYou can also choose it manually."
                 : auto.waitingForNextGame() ? "The game is over.\nOpen a new game to continue."
                 : auto.waitingForBoard() ? "Re-reading the board.\nAuto-play will continue when it is confirmed." + boardHint(now)
                 : auto.waitingForMove() ? "Checking that the move was applied.\nRetrying if needed."
-                : ready ? pieceMove(analysis.tip()) + "\n" + analysis.tip().feature() + "\n" + analysis.tip().continuation()
+                : ready ? CoachCards.moveLine(observedFen, analysis.tip().move()) + "\n" + analysis.tip().feature() + "\n" + analysis.tip().continuation()
                 : lastError != null ? lastError : !auto.enabled() && !auto.note().isEmpty() ? auto.note()
-                : !tipOn ? (auto.enabled() ? "Auto-play in progress" : "Turn on Tip to see the suggested move")
+                : learnOn && !auto.enabled() && reliable ? learnDetail()
+                : !tipOn ? (auto.enabled() ? "Auto-play in progress" : "Tap ♞ for the best move, or 🎓 to practise guessing it")
                 : reliable && myTurn ? "Calculating the suggested move…" : coachDetail;
         PanelStatus.Text shown = panelStatus.update(now, new PanelStatus.Text(label, detail), waiting || !reliable || !fresh);
         // Dot colour carries the state at a glance; the text stays to two short lines unless expanded.
         int dot = wholeScreenDetected || lastError != null ? Ui.RED : ready ? Ui.GREEN
-                : waiting || tipOn && !reliable ? Ui.YELLOW : auto.enabled() ? Ui.BLUE : tipOn ? Ui.GREEN : Ui.SUBTLE;
+                : waiting || tipOn && !reliable ? Ui.YELLOW : auto.enabled() ? Ui.BLUE : learning ? Ui.PURPLE : tipOn ? Ui.GREEN : Ui.SUBTLE;
         android.text.SpannableString title = new android.text.SpannableString("● " + shown.label());
         title.setSpan(new android.text.style.ForegroundColorSpan(dot), 0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         if (!android.text.TextUtils.equals(frameLabel.getText(), title)) {
@@ -430,8 +501,15 @@ public final class TipService extends Service {
             int line = compact.indexOf('\n');
             if (line >= 0) compact = compact.substring(0, line);
         }
+        List<CoachCards.Card> cards = expanded ? cards(ready ? analysis : null) : List.of();
+        if (!cards.isEmpty()) {
+            // The card holds the whole explanation; the status keeps its one-line summary.
+            int line = compact.indexOf('\n');
+            if (line >= 0) compact = compact.substring(0, line);
+        }
+        showCards(cards, ready ? analysis : null);
         if (!android.text.TextUtils.equals(reasonLabel.getText(), compact)) reasonLabel.setText(compact);
-        reasonLabel.setMaxLines(expanded ? 8 : 1);
+        reasonLabel.setMaxLines(expanded && cards.isEmpty() ? 8 : 1);
         reasonLabel.setTextColor(ready ? Ui.TEXT : Ui.MUTED);
         reasonLabel.setVisibility(compact.isEmpty() ? View.GONE : View.VISIBLE);
         if (ready) {
@@ -484,14 +562,14 @@ public final class TipService extends Service {
         inputWaitAt = -1;
         if (auto.promotionPending() && !java.util.Objects.equals(promotionHandledFen, auto.pendingFen())
                 && touch.choosePromotion(auto.promotionPiece())) promotionHandledFen = auto.pendingFen();
-        Analysis analysis = cached;
+        LearnSession.Analysis analysis = current();
         AutoPlay.Action action = auto.next(now, position,
                 analysis == null ? null : analysis.fen(), analysis == null ? null : analysis.tip(), true);
         autoPlaying = auto.enabled();
         if (action == null) return;
         if (panelCovers(action.fromX(), action.fromY()) || panelCovers(action.toX(), action.toY())) {
             auto.defer(action, now);
-            waitForInput("Move the panel outside\nthe chessboard to continue.", now);
+            waitForInput("Move the panel off the board\n(or close the review) to continue.", now);
             return;
         }
         Log.i(TAG, "AUTO_TAP_MOVE " + action.move() + " selected=" + action.sourceSelected() + " attempt=" + action.attempt());
@@ -511,7 +589,9 @@ public final class TipService extends Service {
         });
     }
 
+    /** True when the dock (with its card) or the review sheet lies over this screen point. */
     private boolean panelCovers(int x, int y) {
+        if (reviewSheet != null && reviewSheet.covers(x, y)) return true;
         int[] location = new int[2];
         panel.getLocationOnScreen(location);
         return new Rect(location[0], location[1], location[0] + panel.getWidth(), location[1] + panel.getHeight()).contains(x, y);
@@ -616,27 +696,44 @@ public final class TipService extends Service {
      * two-line status. Tapping the status expands the full explanation.
      */
     private void showPanel() {
-        panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.HORIZONTAL);
-        panel.setGravity(Gravity.CENTER_VERTICAL);
-        panel.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 8));
-        android.graphics.drawable.GradientDrawable glass = Ui.background((Ui.BG & 0xffffff) | 0xb8000000, 30, this);
+        panel = Ui.column(this);
+        panel.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 8));
+        android.graphics.drawable.GradientDrawable glass = Ui.background((Ui.BG & 0xffffff) | 0xd0000000, 26, this);
         glass.setStroke(Ui.dp(this, 1), 0x2effffff);
         panel.setBackground(glass);
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        panel.addView(bar);
+        cardBody = Ui.column(this);
+        cardBody.setPadding(Ui.dp(this, 4), Ui.dp(this, 10), Ui.dp(this, 2), Ui.dp(this, 2));
+        cardBody.setVisibility(View.GONE);
+        panel.addView(cardBody, new LinearLayout.LayoutParams(-1, -2));
+        reviewSheet = new ReviewSheet(this, windows);
 
         toggle = dockButton("♞", 22);
         toggle.setContentDescription("Tip");
         styleToggle(false);
-        panel.addView(toggle, dockParams(0));
+        bar.addView(toggle, dockParams(0));
         autoButton = dockButton("▶︎", 15);
         styleAutoButton();
         autoButton.setOnClickListener(view -> toggleAuto());
-        panel.addView(autoButton, dockParams(8));
+        bar.addView(autoButton, dockParams(6));
+        learnButton = dockButton("🎓", 17);
+        learnButton.setContentDescription("Learn");
+        styleLearnButton();
+        learnButton.setOnClickListener(view -> setLearn(!learnOn));
+        bar.addView(learnButton, dockParams(6));
+        reviewButton = dockButton("📊", 17);
+        reviewButton.setContentDescription("Game review");
+        Ui.setFlatRound(reviewButton, Ui.BG, Ui.LINE, Ui.TEXT);
+        reviewButton.setOnClickListener(view -> toggleReview());
+        bar.addView(reviewButton, dockParams(6));
 
         LinearLayout status = Ui.column(this);
-        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(Ui.dp(this, 136), -2);
+        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(Ui.dp(this, 128), -2);
         statusParams.leftMargin = Ui.dp(this, 10);
-        panel.addView(status, statusParams);
+        bar.addView(status, statusParams);
         frameLabel = Ui.text(this, "● Waiting for screen", 13, Ui.TEXT, true);
         reasonLabel = Ui.text(this, "", 12, Ui.MUTED, false);
         for (TextView label : new TextView[]{frameLabel, reasonLabel}) {
@@ -656,7 +753,7 @@ public final class TipService extends Service {
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
         panelParams.gravity = Gravity.TOP | Gravity.LEFT;
-        panelParams.x = Math.max(0, windows.getMaximumWindowMetrics().getBounds().width() - Ui.dp(this, 264));
+        panelParams.x = Math.max(0, windows.getMaximumWindowMetrics().getBounds().width() - Ui.dp(this, 340));
         panelParams.y = Ui.dp(this, 12);
         windows.addView(panel, panelParams);
         toggle.setOnClickListener(view -> setTip(!tipOn));
@@ -665,29 +762,13 @@ public final class TipService extends Service {
             return true;
         });
         DragListener drag = new DragListener();
-        for (View surface : new View[]{panel, status, toggle, autoButton, frameLabel, reasonLabel}) {
+        for (View surface : new View[]{panel, bar, status, toggle, autoButton, learnButton, reviewButton, frameLabel, reasonLabel, cardBody}) {
             surface.setClickable(true);
             surface.setOnTouchListener(drag);
         }
         panel.addOnLayoutChangeListener((view, a, b, c, d, e, f, g, h) -> { keepPanelOnScreen(); updateProbe(); });
         panel.post(this::updateProbe);
         Log.i(TAG, "OVERLAY_VISIBLE");
-    }
-
-    /** "knight b8 → c6" becomes "♞ b8 → c6" for the compact dock line. */
-    private static String pieceMove(MoveTip.Tip tip) {
-        String title = tip.title();
-        int space = title.indexOf(' ');
-        String glyph = switch (space < 0 ? "" : title.substring(0, space)) {
-            case "king" -> "♚";
-            case "queen" -> "♛";
-            case "rook" -> "♜";
-            case "bishop" -> "♝";
-            case "knight" -> "♞";
-            case "pawn" -> "♟︎";
-            default -> null;
-        };
-        return glyph == null ? title : glyph + title.substring(space);
     }
 
     /** The dock's width follows its content; never let it slide past the screen edge. */
@@ -766,6 +847,55 @@ public final class TipService extends Service {
         }
     }
 
+    /** The second dock line in Learn mode: the grade of the last move, or what to do now. */
+    private String learnDetail() {
+        String pending = session.pendingSan();
+        if (pending != null) return "Grading " + pending + "…";
+        Coach.Entry verdict = session.verdict();
+        if (verdict != null) return CoachCards.verdictLine(verdict);
+        if (myTurn) return "Play your move; Stockfish will grade it.\nStuck? Tap ♞ for a hint.";
+        Coach.Entry theirs = session.opponentVerdict();
+        return theirs == null ? "" : "Opponent: " + CoachCards.verdictLine(theirs);
+    }
+
+    /** The cards for the expanded dock: Hint's move, or Learn's grades (the opponent's below). */
+    private List<CoachCards.Card> cards(LearnSession.Analysis ready) {
+        List<CoachCards.Card> cards = new java.util.ArrayList<>();
+        if (ready != null) cards.add(CoachCards.tip(ready.fen(), ready.tip(), ready.result()));
+        if (learnOn && !auto.enabled()) {
+            Coach.Entry verdict = session.verdict(), theirs = session.opponentVerdict();
+            if (ready == null && verdict != null) cards.add(CoachCards.verdict(verdict, "Your last move"));
+            if (theirs != null) cards.add(CoachCards.opponent(theirs));
+        }
+        return cards;
+    }
+
+    /** Rebuilds the dock's card only when what it shows changed. */
+    private void showCards(List<CoachCards.Card> cards, LearnSession.Analysis ready) {
+        Object key = cards.isEmpty() ? null : List.of(ready == null ? "" : ready.fen(), String.valueOf(session.verdict()),
+                String.valueOf(session.opponentVerdict()), learnOn, cards.size());
+        if (java.util.Objects.equals(key, cardKey)) return;
+        cardKey = key;
+        if (cards.isEmpty()) { cardBody.removeAllViews(); cardBody.setVisibility(View.GONE); return; }
+        CardViews.show(cardBody, cards, 200);
+        cardBody.setVisibility(View.VISIBLE);
+    }
+
+    private void styleLearnButton() {
+        if (learnButton == null) return;
+        learnButton.setStateDescription(learnOn ? "On" : "Off");
+        if (learnOn) Ui.setFlatRound(learnButton, Ui.PURPLE, 0, Ui.TEXT);
+        else Ui.setFlatRound(learnButton, Ui.BG, Ui.LINE, Ui.PURPLE);
+    }
+
+    /** 📊: this game's review so far, or the last finished game's before a move is graded here. */
+    private void toggleReview() {
+        if (reviewSheet.visible()) { reviewSheet.hide(); return; }
+        boolean previous = session.showsPreviousGame();
+        reviewSheet.show(session.reviewNow(), previous || session.gameOver(), previous ? "Previous game" : "Game review");
+        Log.i(TAG, "REVIEW_OPENED previous=" + previous);
+    }
+
     private void setTip(boolean enabled) {
         panelStatus.reset();
         tipOn = enabled;
@@ -830,6 +960,7 @@ public final class TipService extends Service {
         }
         if (panel != null) {
             if (panel.isAttachedToWindow()) windows.removeViewImmediate(panel);
+            if (reviewSheet != null) reviewSheet.hide();
             panel = null;
         }
         if (projection != null) projection.unregisterCallback(projectionCallback);

@@ -1,0 +1,170 @@
+package io.github.swarnimbandekar.knightlingo;
+
+import com.github.bhlangonijr.chesslib.Board;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * The engine analyses of one connection and the learning-mode state built on them: which moves
+ * were played, their grades (the player's and, in Learn mode, the opponent's), and the game
+ * review. No Android code, so it is unit tested on the PC; kept in step with extension/src/content.js.
+ * TipService calls it from its frame and engine threads, hence the synchronized methods.
+ */
+final class LearnSession {
+    /** One engine search: the raw result and the tip built from it (null if the move was unusable). */
+    record Analysis(String fen, StockfishEngine.Result result, MoveTip.Tip tip) {}
+
+    /** A move waiting for the analyses of the positions before and after it. */
+    private record Job(Coach.Step step, boolean opponent, String moveLabel, boolean terminal) {}
+
+    /** The finished game's reviews, kept for the Review button until the next game has graded moves. */
+    record Finished(Coach.Summary mine, Coach.Summary opponent) {}
+
+    /** Tracker events that mean a game was (re)started rather than continued. */
+    private static final Set<String> NEW_GAME_EVENTS = Set.of("start", "start+1", "midgame");
+    private static final int MAX_ANALYSES = 80;
+
+    private final Map<String, Analysis> analyses = new LinkedHashMap<>(16, .75f, false) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, Analysis> eldest) { return size() > MAX_ANALYSES; }
+    };
+    private final List<Job> jobs = new ArrayList<>();
+    private Coach.Review review = new Coach.Review();
+    private Coach.Review opponentReview = new Coach.Review();
+    private Coach.Entry verdict;
+    private String pendingSan;
+    private Coach.Entry opponentVerdict;
+    private Finished previousGame;
+    private boolean gameOver;
+    private boolean reviewShown;
+    private boolean whiteBottom = true;
+
+    // ---- Analyses ------------------------------------------------------------------------------
+
+    synchronized Analysis analysis(String fen) { return fen == null ? null : analyses.get(fen); }
+
+    /**
+     * The next position to send to the engine: the player's own turn first (for Hint, Learn's
+     * grading and Auto-play), then the positions graded moves still need. Null when nothing is due.
+     */
+    synchronized String wanted(String observedFen, boolean reliable, boolean myTurn, boolean terminal, boolean wantsCurrent) {
+        if (reliable && myTurn && !terminal && observedFen != null && wantsCurrent && !analyses.containsKey(observedFen)) return observedFen;
+        for (Job job : jobs) {
+            if (!analyses.containsKey(job.step().before())) return job.step().before();
+            if (!job.terminal() && !analyses.containsKey(job.step().after())) return job.step().after();
+        }
+        return null;
+    }
+
+    /** Stores an engine result and grades every queued move it completes. */
+    synchronized Analysis store(String fen, StockfishEngine.Result result) {
+        Analysis analysis = new Analysis(fen, result, MoveTip.explain(fen, result));
+        analyses.put(fen, analysis);
+        gradeJobs();
+        return analysis;
+    }
+
+    // ---- Learning mode -------------------------------------------------------------------------
+
+    /**
+     * Called once per newly confirmed position. A new game resets the grades; in Learn mode the
+     * moves just played (the opponent's too) are queued for grading. Auto-play moves are not graded.
+     */
+    synchronized void onPosition(String previous, String fen, String trackerEvent, boolean whiteBottom, boolean learnOn, boolean autoOn) {
+        this.whiteBottom = whiteBottom;
+        boolean newGame = previous == null || NEW_GAME_EVENTS.contains(trackerEvent);
+        if (newGame) startGame();
+        if (finished(fen)) gameOver = true;
+        if (newGame || !learnOn || autoOn) return;
+        List<Coach.Step> moves = Coach.findMoves(previous, fen);
+        if (moves == null) return;
+        char mine = whiteBottom ? 'w' : 'b';
+        for (Coach.Step move : moves) {
+            boolean opponent = move.color() != mine;
+            String number = move.before().split(" ")[5];
+            boolean ended = finished(move.after());
+            jobs.add(new Job(move, opponent, number + (move.color() == 'w' ? "." : "…"), ended));
+            if (!opponent) pendingSan = move.san();
+            if (ended) gameOver = true;
+        }
+        gradeJobs();
+    }
+
+    private static boolean finished(String fen) {
+        Board board = new Board();
+        board.loadFromFen(fen);
+        return board.legalMoves().isEmpty();
+    }
+
+    /**
+     * A new game. The old game's review is kept for the Review button but not shown: popping it up
+     * as the new game starts (when the old game's end was missed) only got in the way.
+     */
+    private void startGame() {
+        if (!review.isEmpty()) previousGame = new Finished(review.summary(), opponentReview.summary());
+        review = new Coach.Review();
+        opponentReview = new Coach.Review();
+        jobs.clear();
+        verdict = null;
+        pendingSan = null;
+        opponentVerdict = null;
+        gameOver = false;
+        reviewShown = false;
+    }
+
+    /** Grades every queued move whose analyses are in, oldest first. */
+    private void gradeJobs() {
+        while (!jobs.isEmpty()) {
+            Job job = jobs.get(0);
+            Analysis pre = analyses.get(job.step().before());
+            if (pre == null) break;
+            StockfishEngine.Score after;
+            if (job.terminal()) after = Coach.terminalScore(job.step().after());
+            else {
+                Analysis post = analyses.get(job.step().after());
+                if (post == null) break;
+                after = Coach.negate(post.result().score());
+            }
+            jobs.remove(0);
+            StockfishEngine.Score before = pre.result().score();
+            if (!job.opponent() && job.step().san().equals(pendingSan)) pendingSan = null;
+            if (before == null || after == null) continue; // the engine gave no score: skip rather than guess
+            String best = pre.result().move();
+            Coach.Grade grade = Coach.grade(before, after, job.step().uci(), best);
+            Coach.Entry entry = new Coach.Entry(job.moveLabel(), job.step().san(), job.step().uci(), job.step().before(),
+                    job.opponent(), whiteBottom, grade.kind(), grade.drop(), grade.accuracy(), before, after,
+                    best, Coach.sanOf(job.step().before(), best), Coach.lineOf(job.step().before(), pre.result().variation(), 4));
+            if (job.opponent()) { opponentReview.add(entry); opponentVerdict = entry; }
+            else { review.add(entry); verdict = entry; }
+        }
+    }
+
+    /**
+     * The review to pop up now, once per game: when the game is over (or Auto-play waits for the
+     * next one) and every move is graded. Null otherwise.
+     */
+    synchronized Finished reviewDue(boolean waitingForNextGame) {
+        if ((gameOver || waitingForNextGame) && jobs.isEmpty() && !review.isEmpty() && !reviewShown) {
+            reviewShown = true;
+            return new Finished(review.summary(), opponentReview.summary());
+        }
+        return null;
+    }
+
+    /** What the Review button shows: this game, or the last finished one before a move is graded. */
+    synchronized Finished reviewNow() {
+        if (review.isEmpty() && previousGame != null) return previousGame;
+        return new Finished(review.summary(), opponentReview.summary());
+    }
+
+    /** True when {@link #reviewNow()} shows the previous game. */
+    synchronized boolean showsPreviousGame() { return review.isEmpty() && previousGame != null; }
+
+    synchronized Coach.Entry verdict() { return verdict; }
+    synchronized Coach.Entry opponentVerdict() { return opponentVerdict; }
+    /** The player's move being graded, or null. */
+    synchronized String pendingSan() { return pendingSan; }
+    synchronized boolean gameOver() { return gameOver; }
+}

@@ -35,6 +35,8 @@ final class Ui {
     static final int BLUE_LIP = Color.parseColor("#1899d6");
     static final int YELLOW = Color.parseColor("#ffc800");
     static final int RED = Color.parseColor("#ff4b4b");
+    /** Learn mode, as in the extension's dock. */
+    static final int PURPLE = Color.parseColor("#ce82ff");
     static final int CAPTURE = YELLOW;
     /**
      * Rim of the overlay Tip button. TipService looks for this exact colour in captured frames to

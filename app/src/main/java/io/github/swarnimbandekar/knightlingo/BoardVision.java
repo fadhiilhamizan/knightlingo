@@ -17,8 +17,12 @@ final class BoardVision {
         int rgb(int x, int y);
     }
 
-    /** {@code uncertain} marks cells (bit = index) whose piece could not be confirmed, e.g. a check glow. */
-    record Observation(int left, int top, int size, char[] cells, double error, int selectedCell, long uncertain) {
+    /**
+     * {@code uncertain} marks cells (bit = index) whose piece could not be confirmed, e.g. a check glow.
+     * {@code highlight} is the tinted square of the last move's destination, or -1 when none is seen.
+     */
+    record Observation(int left, int top, int size, char[] cells, double error, int selectedCell, long uncertain, int highlight) {
+        Observation(int left, int top, int size, char[] cells, double error, int selectedCell, long uncertain) { this(left, top, size, cells, error, selectedCell, uncertain, -1); }
         Observation(int left, int top, int size, char[] cells, double error, int selectedCell) { this(left, top, size, cells, error, selectedCell, 0); }
         Observation(int left, int top, int size, char[] cells, double error) { this(left, top, size, cells, error, -1); }
         boolean certain() { return uncertain == 0; }
@@ -69,8 +73,20 @@ final class BoardVision {
     private int previousWidth, previousHeight;
     private static final float[] PIECE_SCALES = {1f, 1.20f, 1.28f, 1.36f};
     private record Match(char piece, double error, double margin, float scale, double normalError) {
-        boolean confident() { return error <= .032 && margin >= .002; }
-        boolean enlarged() { return confident() && scale > 1f && error < .02 && normalError - error > .01; }
+        /**
+         * A close fit, or a slightly looser one that no other piece comes near: other renderers (the
+         * web art in browsers, some phone scalers) draw the pieces a little differently.
+         */
+        boolean confident() { return error <= .032 && margin >= .002 || error <= .045 && margin >= .012; }
+        /**
+         * A selected piece is drawn enlarged. Phone art matches its template closely (error < 0.02);
+         * otherwise a much better fit at a larger scale is the evidence instead.
+         */
+        boolean enlarged() {
+            if (!confident() || scale <= 1f) return false;
+            double gain = normalError - error;
+            return error < .02 && gain > .01 || gain > .03;
+        }
     }
     private record Selection(float left, float top, float cell, float scale) {
         boolean contains(int x, int y) {
@@ -160,7 +176,43 @@ final class BoardVision {
             return null;
         }
         int selected = selection == null ? -1 : Math.round((selection.top() - bestStart) / cell) * 8 + Math.round(selection.left() / cell);
-        return new Observation(bounds.left(), bestStart, width, cells, worst, selected, uncertain);
+        int highlight = highlight(frame, bestStart, cell, backgrounds, selection, cells);
+        if (open == 0) lastIssue = "";
+        return new Observation(bounds.left(), bestStart, width, cells, worst, selected, uncertain, highlight);
+    }
+
+    /**
+     * Finds the last-move tint: a square whose corners agree on a colour that is neither square
+     * colour. Duolingo tints the destination only; if a theme tints both ends, the occupied one is it.
+     */
+    private static int highlight(Frame frame, int top, float cell, int[] backgrounds, Selection selection, char[] cells) {
+        List<Integer> tinted = new ArrayList<>();
+        float[] offsets = {.06f, .94f};
+        for (int row = 0; row < 8; row++) {
+            for (int col = 0; col < 8; col++) {
+                List<Integer> corners = new ArrayList<>();
+                for (float dy : offsets) for (float dx : offsets) {
+                    int x = (int) ((col + dx) * cell), y = (int) (top + (row + dy) * cell);
+                    if (y >= frame.height() || selection != null && !selection.source(col * cell, top + row * cell)
+                            && selection.contains(x, y)) continue;
+                    corners.add(frame.rgb(x, y));
+                }
+                if (corners.size() < 3) continue;
+                Integer tint = null;
+                for (int c : corners) {
+                    int agree = 0;
+                    for (int other : corners) if (distance(other, c) <= 6) agree++;
+                    if (agree >= 3) { tint = c; break; }
+                }
+                if (tint == null) continue;
+                if (distance(tint, backgrounds[0]) <= 12 || distance(tint, backgrounds[1]) <= 12) continue;
+                tinted.add(row * 8 + col);
+            }
+        }
+        if (tinted.size() == 1) return tinted.get(0);
+        if (tinted.size() != 2) return -1;
+        boolean first = cells[tinted.get(0)] != '.', second = cells[tinted.get(1)] != '.';
+        return first == second ? -1 : first ? tinted.get(0) : tinted.get(1);
     }
 
     private Bounds locate(Frame frame) {
@@ -346,8 +398,8 @@ final class BoardVision {
 
     private boolean moveDot(byte[] feature, int foreground) {
         if (foreground > n * n * .06) return false;
-        for (int y = 0; y < n; y++) {
-            for (int x = 0; x < n; x++) {
+        for (int y = 1; y < n - 1; y++) { // the edge ring can hold the neighbour's colour (see classify)
+            for (int x = 1; x < n - 1; x++) {
                 int offset = (y * n + x) * 3;
                 if (feature[offset] == 0 && feature[offset + 1] == 0 && feature[offset + 2] == 0) continue;
                 if (Math.hypot(x + .5 - n / 2.0, y + .5 - n / 2.0) > n * .15) return false;
@@ -386,8 +438,16 @@ final class BoardVision {
     private Match classify(Frame frame, float left, float top, float cell, int[] backgrounds, Selection excluded) {
         int localBackground = localBackground(frame, left, top, cell, backgrounds, excluded);
         byte[] normal = sample(frame, left, top, cell, 1f, backgrounds, localBackground, excluded);
+        // The outer ring of samples is left out of this count: when a square is a fractional number of
+        // pixels wide, its edge blends with the neighbour's colour, such as the last-move tint, and an
+        // empty square looked like a faint piece.
         int foreground = 0;
-        for (int i = 0; i < normal.length; i += 3) if (normal[i] != 0 || normal[i + 1] != 0 || normal[i + 2] != 0) foreground++;
+        for (int y = 1; y < n - 1; y++) {
+            for (int x = 1; x < n - 1; x++) {
+                int i = (y * n + x) * 3;
+                if (normal[i] != 0 || normal[i + 1] != 0 || normal[i + 2] != 0) foreground++;
+            }
+        }
         if (foreground < n * n * .025 || moveDot(normal, foreground)) return new Match('.', 0, 1, 1, 0);
         double[] errors = new double[templates.length];
         float[] scales = new float[templates.length];
