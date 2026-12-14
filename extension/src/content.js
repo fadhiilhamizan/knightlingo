@@ -10,7 +10,7 @@ import { createArrow } from './arrow.js';
 import { createDebug, transparentShare } from './debug.js';
 import { createPixelReader, transparentFraction, uniformImage } from './pixels.js';
 import { Chess } from 'chess.js';
-import { Review, findMoves, grade, negate, terminalScore, sanOf, lineOf, verdictCard, formatScore, moveWords } from './coach.js';
+import { Review, findMoves, grade, negate, terminalScore, sanOf, lineOf, verdictCard, opponentBlock, formatScore, moveWords } from './coach.js';
 import { createReviewCard } from './review.js';
 import { claimTab } from './instance.js';
 
@@ -48,10 +48,12 @@ let learnOn = false;
 let review = new Review();
 let jobs = []; // moves waiting for their two analyses: {before, after, san, uci, moveLabel, terminal}
 let verdict = null; // the latest graded move, or {pending, san} while it is being graded
+let opponentReview = new Review();
+let opponentVerdict = null; // the opponent's latest graded move
+/** The last finished game's reviews, for 📊 Review until the new game has graded moves. */
+let previousGame = null;
 let gameOver = false;
 let reviewShown = false;
-/** In learning mode ♞ shows the hint for this one position only, so the next turn is a guess again. */
-let hintFen = null;
 let lastError = null;
 /** The browser handed back a plain one-colour picture instead of the board (Firefox privacy protection). */
 let readBlocked = false;
@@ -206,7 +208,7 @@ function readBoard() {
 
 const NEW_GAME_EVENTS = new Set(['start', 'start+1', 'midgame']);
 
-/** Called once per newly confirmed position: queues the player's own moves for grading. */
+/** Called once per newly confirmed position: queues the moves just played for grading (the opponent's too). */
 function onNewPosition(previous, fen) {
   if (!previous || NEW_GAME_EVENTS.has(tracker.lastEvent)) startGame();
   if (terminal) gameOver = true;
@@ -215,22 +217,28 @@ function onNewPosition(previous, fen) {
   if (!moves) return;
   const mine = tracker.whiteBottom ? 'w' : 'b';
   for (const move of moves) {
-    if (move.color !== mine) continue;
+    const opponent = move.color !== mine;
     const [, , , , , number] = move.before.split(' ');
     const ended = new Chess(move.after).isGameOver();
-    jobs.push({ ...move, moveLabel: `${number}${move.color === 'w' ? '.' : '…'}`, terminal: ended });
-    verdict = { pending: true, san: move.san };
+    jobs.push({ ...move, opponent, moveLabel: `${number}${move.color === 'w' ? '.' : '…'}`, terminal: ended });
+    if (!opponent) verdict = { pending: true, san: move.san };
     if (ended) gameOver = true;
   }
   gradeJobs();
 }
 
-/** A new game: the finished one's review is shown first, if it was not yet. */
+/**
+ * A new game. The old game's review is kept for 📊 Review but not shown: popping it up as the new
+ * game starts (when the old game's end was missed) only got in the way.
+ */
 function startGame() {
-  if (review.moves.length && !reviewShown) reviewCard.show(review.summary(), true);
+  if (review.moves.length) previousGame = { mine: review.summary(), opponent: opponentReview.summary() };
+  reviewCard.hide();
   review = new Review();
+  opponentReview = new Review();
   jobs = [];
   verdict = null;
+  opponentVerdict = null;
   gameOver = false;
   reviewShown = false;
 }
@@ -253,9 +261,9 @@ function gradeJobs() {
     if (!before || !after) continue; // the engine gave no score: skip rather than guess
     const graded = grade({ before, after, played: job.uci, best: pre.result.move });
     const entry = { ...job, ...graded, fen: job.before, bestUci: pre.result.move, whiteBottom: tracker.whiteBottom, before, after, bestSan: sanOf(job.before, pre.result.move), line: lineOf(job.before, pre.result.variation) };
-    review.add(entry);
-    verdict = entry;
-    console.info(TAG, 'GRADED', job.san, graded.kind, 'best=' + entry.bestSan, 'drop=' + graded.drop.toFixed(3));
+    if (job.opponent) { opponentReview.add(entry); opponentVerdict = entry; }
+    else { review.add(entry); verdict = entry; }
+    console.info(TAG, job.opponent ? 'GRADED_OPPONENT' : 'GRADED', job.san, graded.kind, 'best=' + entry.bestSan, 'drop=' + graded.drop.toFixed(3));
   }
   finishIfReady();
 }
@@ -263,15 +271,12 @@ function gradeJobs() {
 function finishIfReady() {
   if ((gameOver || auto.waitingForNextGame()) && !jobs.length && review.moves.length && !reviewShown) {
     reviewShown = true;
-    reviewCard.show(review.summary(), true);
+    reviewCard.show(review.summary(), true, opponentReview.summary());
   }
 }
 
 function toggleLearn() {
   learnOn = !learnOn;
-  // Guess first: the arrow stays hidden until the move is played (♞ still gives a hint).
-  if (learnOn) tipOn = false;
-  hintFen = null;
   chrome.storage.local.set({ learnOn }).catch(() => {});
   console.info(TAG, learnOn ? 'LEARN_ON' : 'LEARN_OFF');
   pump();
@@ -280,7 +285,8 @@ function toggleLearn() {
 
 function toggleReview() {
   if (reviewCard.visible()) reviewCard.hide();
-  else reviewCard.show(review.summary(), gameOver);
+  else if (!review.moves.length && previousGame) reviewCard.show(previousGame.mine, true, previousGame.opponent, 'Previous game');
+  else reviewCard.show(review.summary(), gameOver, opponentReview.summary());
 }
 
 /** Debug mode only: logs state changes and saves a capture when the board stays unconfirmed. */
@@ -416,13 +422,8 @@ function toggleAuto() {
   render();
 }
 
+/** Hint stays on until it is turned off, in Learn mode too, and suggests a move on every turn. */
 function setTip(enabled) {
-  if (learnOn) {
-    hintFen = hintFen === observedFen ? null : observedFen;
-    console.info(TAG, hintFen ? 'HINT_ON' : 'HINT_OFF');
-    render();
-    return;
-  }
   tipOn = enabled;
   if (enabled) pump();
   console.info(TAG, enabled ? 'TIP_ON' : 'TIP_OFF');
@@ -436,7 +437,7 @@ function render() {
   const now = performance.now();
   const analysis = analyses.get(observedFen);
   const fresh = now - observedAt < STALE_MS;
-  const hinted = tipOn || (learnOn && hintFen === observedFen);
+  const hinted = tipOn;
   const ready = hinted && reliable && fresh && myTurn && !!analysis && !!analysis.tip && !!board;
   const view = withDebug(viewFor(now, analysis, ready), now);
   dock.update({ ...view, expanded, tipOn: hinted, autoOn: auto.enabled(), learnOn });
@@ -474,15 +475,18 @@ function viewFor(now, analysis, ready) {
   if (learnOn && verdict && verdict.pending) {
     return { label: `Grading ${verdict.san}…`, tone: 'purple', card: note('Comparing your move with Stockfish.') };
   }
-  if (ready) return { label: side + (learnOn ? 'Hint · now play it' : 'Your turn'), tone: 'green', card: tipCard(analysis) };
+  // Learn mode also grades the opponent; their last move is shown under whatever else is up.
+  const theirs = learnOn && opponentVerdict ? [opponentBlock(opponentVerdict)] : null;
+  if (ready) return { label: side + 'Your turn', tone: 'green', card: { ...tipCard(analysis), extras: theirs } };
   if (auto.enabled()) return { label: side + (myTurn ? 'Auto is thinking…' : 'Auto · opponent’s turn'), tone: 'blue', card: null };
-  if (learnOn && hintFen === observedFen && myTurn) return { label: side + 'Finding a hint…', tone: 'yellow', card: null };
   // Learning mode: the grade of the last move stays up until the player moves again, since the
   // opponent usually replies before it could be read.
   if (learnOn) {
-    const label = side + (myTurn ? 'Your turn · guess!' : 'Opponent’s turn');
-    if (verdict) return { label, tone: myTurn ? 'purple' : 'subtle', card: verdictCard(verdict, 'Your last move', board.whiteBottom) };
-    return { label, tone: myTurn ? 'purple' : 'subtle', card: myTurn ? note('Play your move; Stockfish will grade it.\nStuck? Tap ♞ Hint.') : null };
+    const label = side + (!myTurn ? 'Opponent’s turn' : tipOn ? 'Your turn · finding a hint…' : 'Your turn · guess!');
+    const tone = myTurn ? 'purple' : 'subtle';
+    if (verdict) return { label, tone, card: { ...verdictCard(verdict, 'Your last move', board.whiteBottom), extras: theirs } };
+    if (myTurn) return { label, tone, card: { ...note('Play your move; Stockfish will grade it.\nStuck? Tap ♞ Hint.'), extras: theirs } };
+    return { label, tone, card: theirs ? { extras: theirs } : null };
   }
   if (tipOn && myTurn) return { label: side + 'Thinking…', tone: 'yellow', card: null };
   if (!tipOn && !auto.enabled() && auto.note) return { label: side + coachStatus, tone: 'subtle', card: note(auto.note) };

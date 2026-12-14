@@ -8,7 +8,11 @@
     "build": "node build.mjs",
     "test": "node --test test/*.test.js",
     "baseline": "node scripts/baseline.mjs",
-    "import-capture": "node scripts/import-capture.mjs"
+    "import-capture": "node scripts/import-capture.mjs",
+    "lint:firefox": "npx --yes web-ext@10 lint -s dist-firefox",
+    "package:firefox": "npm run build && npx --yes web-ext@10 build -s dist-firefox -a web-ext-artifacts --overwrite-dest",
+    "package:source": "python scripts/package_source.py",
+    "sign:firefox": "npm run build && npx --yes web-ext@10 sign -s dist-firefox -a web-ext-artifacts --channel unlisted"
   },
   "dependencies": {
     "chess.js": "^1.4.0",

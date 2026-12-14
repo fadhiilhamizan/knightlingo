@@ -99,7 +99,7 @@ export function moveWords(fen, uci) {
  * The dock card for a graded move: a coloured grade badge, the move, and for a missed move a
  * diagram of the position before it with the player's move (red) and the better one (green).
  */
-export function verdictCard(entry, caption, whiteBottom = true) {
+export function verdictCard(entry, caption, whiteBottom = true, playedLabel = 'Your move') {
   const g = GRADES[entry.kind];
   const card = { caption, badge: { text: `${g.icon} ${g.label}`, tone: g.dot }, title: `${entry.moveLabel || ''} ${entry.san}`.trim() };
   if (entry.kind === 'best') {
@@ -113,11 +113,26 @@ export function verdictCard(entry, caption, whiteBottom = true) {
       { from: entry.uci.slice(0, 2), to: entry.uci.slice(2, 4), color: ARROW_COLORS.played },
       { from: entry.bestUci.slice(0, 2), to: entry.bestUci.slice(2, 4), color: ARROW_COLORS.better },
     ] };
-    card.legend = [['Your move', ARROW_COLORS.played], ['Better move', ARROW_COLORS.better]];
+    card.legend = [[playedLabel, ARROW_COLORS.played], ['Better move', ARROW_COLORS.better]];
   }
   card.rows = [['Eval', `${formatScore(entry.before)} → ${formatScore(entry.after)}`]];
   if (entry.line) card.rows.push(['Best line', entry.line]);
   return card;
+}
+
+/**
+ * A short block about the opponent's last move: its grade, what was better for them, and a nudge
+ * to look for the punishment when they slipped.
+ */
+export function opponentBlock(entry) {
+  const g = GRADES[entry.kind];
+  const block = { caption: 'Opponent’s last move', badge: { text: `${g.icon} ${g.label}`, tone: g.dot }, title: `${entry.moveLabel || ''} ${entry.san}`.trim() };
+  if (entry.kind === 'best' || entry.kind === 'good') block.note = 'A solid move.';
+  else {
+    block.note = `Better for them: ${entry.fen ? moveWords(entry.fen, entry.bestUci) : entry.bestSan}`;
+    if (entry.kind === 'mistake' || entry.kind === 'blunder') block.note += '\nThey slipped. Look for a way to punish it!';
+  }
+  return block;
 }
 
 /** The moves graded in one game, and their summary. */

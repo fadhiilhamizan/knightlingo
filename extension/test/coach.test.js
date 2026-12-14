@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Chess } from 'chess.js';
-import { Review, findMoves, formatScore, grade, lineOf, negate, sanOf, terminalScore, verdictCard, moveWords, winChance } from '../src/coach.js';
+import { Review, findMoves, formatScore, grade, lineOf, negate, sanOf, terminalScore, verdictCard, opponentBlock, moveWords, winChance } from '../src/coach.js';
 import { miniBoard } from '../src/miniboard.js';
 
 const after = (fen, ...sans) => { const b = new Chess(fen); for (const s of sans) b.move(s); return b.fen(); };
@@ -119,4 +119,14 @@ test('the review sums up accuracy, grades and the worst moves', () => {
   assert.deepEqual(summary.counts, { best: 1, good: 0, inaccuracy: 1, mistake: 1, blunder: 1 });
   assert.deepEqual(summary.worst.map((m) => m.san), ['Qxf7', 'Qh5', 'Bc4']);
   assert.equal(new Review().summary().accuracy, null);
+});
+
+test('the opponent block says what was better for them and when to punish', () => {
+  const fen = after(START, 'e4');
+  const slip = opponentBlock({ kind: 'blunder', san: 'f6', uci: 'f7f6', moveLabel: '1…', bestSan: 'e5', bestUci: 'e7e5', fen });
+  assert.deepEqual(slip.badge, { text: '?? Blunder', tone: 'red' });
+  assert.equal(slip.title, '1… f6');
+  assert.match(slip.note, /^Better for them: Pawn e7 → e5\nThey slipped/);
+  assert.equal(opponentBlock({ kind: 'good', san: 'e5', moveLabel: '1…' }).note, 'A solid move.');
+  assert.doesNotMatch(opponentBlock({ kind: 'inaccuracy', san: 'a6', bestSan: 'e5', moveLabel: '1…' }).note, /punish/);
 });

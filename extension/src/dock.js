@@ -61,6 +61,8 @@ button:focus-visible { outline: 2px solid #1cb0f6; outline-offset: 2px; }
 .note { color: #c4d0d6; font-size: 12px; margin-top: 6px; white-space: pre-line; }
 .heading + .note { margin-top: 6px; }
 .body > .note:first-child { margin-top: 0; }
+.extra { margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, .1); }
+.body > .extra:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .debugrows { margin-top: 8px; padding-top: 6px; border-top: 1px dashed #ffc800; }
 .debugrows .caption { color: #ffc800; }
 .body > .debugrows:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
@@ -176,7 +178,8 @@ export function createDock({ onTip, onAuto, onLearn, onReview, onExpand, onCaptu
     },
     /**
      * view: {label, tone, card, expanded, tipOn, autoOn, learnOn}; card is null or
-     * {caption?, badge?: {text, tone}, title?, note?, board?: {fen, whiteBottom, size, arrows}, legend?: [[name, color]], rows?: [[key, value]]}.
+     * {caption?, badge?: {text, tone}, title?, note?, board?: {fen, whiteBottom, size, arrows}, legend?: [[name, color]], rows?: [[key, value]],
+     * extras?: [{caption, badge, title, note}] (smaller blocks below, e.g. the opponent's last move)}.
      */
     update({ label: text, tone, card, expanded, tipOn, autoOn, learnOn }) {
       dot.style.background = TONES[tone] || TONES.subtle;
@@ -201,6 +204,12 @@ export function createDock({ onTip, onAuto, onLearn, onReview, onExpand, onCaptu
           card.board && ['div', { class: 'board' }, miniBoard(card.board.fen, card.board)],
           card.legend && ['div', { class: 'legend' }, ...card.legend.map(([name, color]) => ['span', ['i', { style: `background:${color}` }], name])],
           card.rows && card.rows.length > 0 && ['div', { class: 'rows' }, ...card.rows.flatMap(([k, v]) => [['span', { class: 'k' }, k], ['span', { class: 'v' }, v]])],
+          ...(card.extras || []).map((extra) => ['div', { class: 'extra' },
+            extra.caption && ['div', { class: 'caption' }, extra.caption],
+            ['div', { class: 'heading' },
+              extra.badge && ['span', { class: 'badge', style: `background:${TONES[extra.badge.tone] || TONES.subtle}` }, extra.badge.text],
+              extra.title && ['span', { class: 'title' }, extra.title]],
+            extra.note && ['div', { class: 'note' }, extra.note]]),
           card.debug && ['div', { class: 'debugrows' }, ['div', { class: 'caption' }, 'Debug'],
             ['div', { class: 'rows' }, ...card.debug.flatMap(([k, v]) => [['span', { class: 'k' }, k], ['span', { class: 'v' }, v]])]],
         ] : null);

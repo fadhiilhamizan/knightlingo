@@ -44,8 +44,24 @@ h2 { margin: 0; font-size: 16px; }
 .legend i { display: inline-block; width: 14px; height: 4px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
 .move .better { color: #c4d0d6; font-size: 12px; margin-top: 2px; }
 .move .better b { color: #58cc02; }
+.opponent .top { display: flex; justify-content: space-between; gap: 8px; }
+.opponent .better { color: #c4d0d6; font-size: 12px; margin-top: 2px; }
 .empty { color: #c4d0d6; padding: 10px; border-radius: 12px; background: rgba(255, 255, 255, .05); }
 `;
+
+/** The opponent's accuracy and their biggest slip: where the player could have won something. */
+function opponentSection(opponent) {
+  if (!opponent || opponent.accuracy === null) return null;
+  const slips = opponent.counts.blunder + opponent.counts.mistake;
+  const worst = opponent.worst[0];
+  return ['div', { class: 'opponent' },
+    ['div', { class: 'section' }, 'Opponent'],
+    ['div', { class: 'top' },
+      ['span', `${Math.round(opponent.accuracy)}% accuracy · ${opponent.total} moves`],
+      ['span', { style: `color:${slips ? KIND_COLORS.blunder : KIND_COLORS.best}` }, slips ? `${slips} mistake${slips > 1 ? 's' : ''}` : 'no mistakes']],
+    worst && ['div', { class: 'better' }, 'Their biggest slip: ', ['b', { style: `color:${KIND_COLORS[worst.kind]}` }, `${worst.moveLabel} ${worst.san} ${GRADES[worst.kind].icon}`],
+      ` · better ${worst.bestSan}`]];
+}
 
 export function createReviewCard({ anchor }) {
   const host = document.createElement('knightlingo-review');
@@ -80,9 +96,14 @@ export function createReviewCard({ anchor }) {
     visible: () => !card.hidden,
     hide() { card.hidden = true; },
     destroy() { host.remove(); window.removeEventListener('resize', onResize); },
-    show(summary, finished) {
+    /**
+     * @param summary the player's graded moves (Review.summary())
+     * @param opponent the opponent's, graded in Learn mode too; optional
+     * @param title 'Game review' by default, 'Previous game' for the last finished one
+     */
+    show(summary, finished, opponent = null, title = 'Game review') {
       const header = ['header',
-        ['div', { class: 'titles' }, ['h2', 'Game review'],
+        ['div', { class: 'titles' }, ['h2', title],
           ['div', { class: 'sub' }, `${finished ? 'Game over' : 'So far'} · ${summary.total} of your moves graded`]],
         ['button', { class: 'close', 'aria-label': 'Close', on: { click: () => { card.hidden = true; } } }, '✕']];
       let content;
@@ -116,7 +137,7 @@ export function createReviewCard({ anchor }) {
           ['div', { class: 'split' }, ...split], ['div', { class: 'counts' }, ...counts],
           ['div', { class: 'section' }, 'Moves to learn from · tap to see the board'], worst];
       }
-      mount(card, [header, content]);
+      mount(card, [header, content, opponentSection(opponent)]);
       card.hidden = false;
       place();
     },

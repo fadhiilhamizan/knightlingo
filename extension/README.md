@@ -38,6 +38,33 @@ on www.duolingo.com. After a rebuild, press **Reload** on the add-on in `about:d
 Open a chess match on duolingo.com; the dock appears at the top right. The toolbar icon (or a long
 press on ♞) hides and shows the dock.
 
+### Firefox: a permanent install (signed, unlisted)
+
+Release Firefox only keeps add-ons that Mozilla has signed. For personal use, sign it on the
+**unlisted** channel: it is checked automatically (usually within minutes) and is not shown on
+addons.mozilla.org (AMO). You get a signed `.xpi` to install yourself.
+
+1. Sign in at <https://addons.mozilla.org/developers/> and create API credentials under
+   **Tools → Manage API Keys**. Keep them secret; never commit them.
+2. Put them in the environment of the shell that signs (PowerShell, this session only):
+   ```powershell
+   $env:WEB_EXT_API_KEY = "user:12345:67"
+   $env:WEB_EXT_API_SECRET = "your-secret"
+   ```
+3. Raise `"version"` in `static/manifest.json` (AMO accepts each version number once; both
+   browsers share it).
+4. Run `npm run sign:firefox`. It builds, uploads `dist-firefox`, waits for the signature and
+   saves `web-ext-artifacts/knightlingo_*.xpi`.
+5. In Firefox open `about:addons`, the gear menu, **Install Add-on From File…**, and pick that
+   `.xpi`. Remove the temporary copy from `about:debugging` first.
+
+To update, repeat steps 3–5 with a higher version; installing the new `.xpi` replaces the old one
+and keeps its settings. `npm run lint:firefox` checks the build first; `npm run package:firefox`
+makes an unsigned zip, e.g. for uploading by hand on the AMO site instead of step 4.
+
+The add-on id is `knightlingo@fadhiilhamizan.github.io` (`build.mjs`). Keep it unchanged: AMO and
+Firefox treat a new id as a different add-on.
+
 ## Test
 
 ```bash
