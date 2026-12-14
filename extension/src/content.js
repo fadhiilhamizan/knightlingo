@@ -12,9 +12,13 @@ import { createPixelReader, transparentFraction, uniformImage } from './pixels.j
 import { Chess } from 'chess.js';
 import { Review, findMoves, grade, negate, terminalScore, sanOf, lineOf, verdictCard, formatScore, moveWords } from './coach.js';
 import { createReviewCard } from './review.js';
+import { claimTab } from './instance.js';
 
 const TAG = '[ChessTip]';
 const STALE_MS = 1500;
+
+// Before any UI exists: become the tab's only Knightlingo and clear what older copies left behind.
+const instance = claimTab();
 
 const vision = new BoardVision(pieces.buffer.slice(pieces.byteOffset, pieces.byteOffset + pieces.byteLength));
 // No game state is carried across page loads: on the web a reload starts a new match, and an old
@@ -313,6 +317,7 @@ function wantedAnalysis() {
 
 /** Runs one engine search at a time; called every tick and after each result. */
 function pump() {
+  if (retired) return;
   if (analyzing || performance.now() < engineRetryAt) return;
   const fen = wantedAnalysis();
   if (!fen) return;
@@ -376,6 +381,7 @@ function tap(canvas, x, y) {
 }
 
 function runAuto() {
+  if (!alive()) return;
   if (!auto.enabled()) return;
   const now = performance.now();
   const foreground = document.visibilityState === 'visible' && onChessPage() && !!boardCanvas();
@@ -385,7 +391,7 @@ function runAuto() {
   const canvas = board.canvas;
   console.info(TAG, 'AUTO_TAP_MOVE', action.move, 'attempt=' + action.attempt);
   const destination = () => {
-    if (!auto.pending(action)) return;
+    if (!alive() || !auto.pending(action)) return;
     tap(canvas, action.toX, action.toY);
     auto.complete(action, true, performance.now());
     if (action.move.length === 5) promotionFen = action.fen;
@@ -426,6 +432,7 @@ function setTip(enabled) {
 // ---- Presentation ----------------------------------------------------------------------------
 
 function render() {
+  if (retired) return;
   const now = performance.now();
   const analysis = analyses.get(observedFen);
   const fresh = now - observedAt < STALE_MS;
@@ -519,21 +526,37 @@ function orphaned() {
 }
 
 let retired = false;
-/** An orphaned copy removes its own dock and arrow and stops; the new copy takes over. */
-function retire() {
+/**
+ * A copy that was orphaned (extension reloaded) or replaced by a newer copy in this tab removes its
+ * own UI and listeners and stops; the newer copy takes over.
+ */
+function retire(reason) {
   if (retired) return;
   retired = true;
   clearTimeout(timer);
+  auto.pause('');
   dock.destroy();
   arrow.destroy();
   reviewCard.destroy();
-  console.info(TAG, 'RETIRED · extension was updated or reloaded');
+  debug.destroy();
+  document.removeEventListener('visibilitychange', tick);
+  window.removeEventListener('resize', render);
+  window.removeEventListener('scroll', onScroll, true);
+  try { chrome.runtime.onMessage.removeListener(onMessage); } catch { /* extension context gone */ }
+  console.info(TAG, 'RETIRED ·', reason);
+}
+
+/** Checked before anything acts on the page; retires this copy when it should no longer run. */
+function alive() {
+  if (retired) return false;
+  if (orphaned()) retire('extension was updated or reloaded');
+  else if (!instance.owns()) retire('a newer copy took over this tab');
+  return !retired;
 }
 
 function tick() {
   clearTimeout(timer);
-  if (retired) return;
-  if (orphaned()) { retire(); return; }
+  if (!alive()) return;
   const active = onChessPage();
   dock.setVisible(active && dock.wanted());
   if (active && document.visibilityState === 'visible') {
@@ -546,10 +569,12 @@ function tick() {
   timer = setTimeout(tick, auto.enabled() ? 250 : 400);
 }
 
-chrome.runtime.onMessage.addListener((message) => {
-  if (message.type === 'toggle-dock') { dock.toggleWanted(); tick(); }
-});
+function onMessage(message) {
+  if (message.type === 'toggle-dock' && alive()) { dock.toggleWanted(); tick(); }
+}
+function onScroll() { board = null; arrow.update(null); }
+chrome.runtime.onMessage.addListener(onMessage);
 document.addEventListener('visibilitychange', tick);
-window.addEventListener('resize', () => render());
-window.addEventListener('scroll', () => { board = null; arrow.update(null); }, true);
+window.addEventListener('resize', render);
+window.addEventListener('scroll', onScroll, true);
 tick();

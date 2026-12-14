@@ -12,6 +12,7 @@ export function createArrow() {
     zIndex: '2147483646', opacity: '0.75', display: 'none',
   });
   svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('data-knightlingo', 'arrow'); // found and cleared by a newer copy (instance.js)
   document.documentElement.appendChild(svg);
   let drawn = '';
 

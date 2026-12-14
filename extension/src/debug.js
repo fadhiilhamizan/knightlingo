@@ -151,18 +151,28 @@ export function createDebug(hooks) {
     run('auto-' + reason);
   }
 
-  window.addEventListener('keydown', (event) => {
+  // Kept as named functions so destroy() can remove them: a second live copy in the tab would
+  // otherwise toggle debug mode back off on the same key press.
+  const onKey = (event) => {
     if (!event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey) return;
     if (event.code === 'KeyD') { event.preventDefault(); setEnabled(!enabled); }
     else if (event.code === 'KeyS' && enabled) { event.preventDefault(); run('manual'); }
-  }, true);
+  };
+  window.addEventListener('keydown', onKey, true);
 
   // Lets a tester trigger a labelled capture from the page console:
   //   window.postMessage({ knightlingo: 'capture', label: 'oscar-white-start' }, '*')
-  window.addEventListener('message', (event) => {
+  const onPageMessage = (event) => {
     if (event.source !== window || !event.data || event.data.knightlingo !== 'capture' || !enabled) return;
     run(event.data.label || 'manual');
-  });
+  };
+  window.addEventListener('message', onPageMessage);
 
-  return { enabled: () => enabled, setEnabled, log, capture: run, watch };
+  function destroy() {
+    enabled = false;
+    window.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('message', onPageMessage);
+  }
+
+  return { enabled: () => enabled, setEnabled, log, capture: run, watch, destroy };
 }

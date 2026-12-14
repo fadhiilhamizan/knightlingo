@@ -73,12 +73,13 @@ export function createReviewCard({ anchor }) {
     card.style.top = top + 'px';
     card.style.maxHeight = (vh - top - 16) + 'px';
   }
-  window.addEventListener('resize', () => { if (!card.hidden) place(); });
+  const onResize = () => { if (!card.hidden) place(); };
+  window.addEventListener('resize', onResize);
 
   return {
     visible: () => !card.hidden,
     hide() { card.hidden = true; },
-    destroy() { host.remove(); },
+    destroy() { host.remove(); window.removeEventListener('resize', onResize); },
     show(summary, finished) {
       const header = ['header',
         ['div', { class: 'titles' }, ['h2', 'Game review'],
