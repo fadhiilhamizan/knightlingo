@@ -11,8 +11,8 @@ android {
         applicationId = "io.github.swarnimbandekar.knightlingo"
         minSdk = 33
         targetSdk = 36
-        versionCode = 23
-        versionName = "1.0.0"
+        versionCode = 24
+        versionName = "1.0.8"
         ndk { abiFilters += "arm64-v8a" }
     }
 

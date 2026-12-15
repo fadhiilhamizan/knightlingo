@@ -3,7 +3,7 @@
 <h1 align="center">Knightlingo</h1>
 
 <p align="center"><b>Chess tips for Duolingo</b> · best-move arrows and Auto-play, powered by Stockfish<br>
-Android app + Chrome extension · everything runs on your own device</p>
+Android app + Chrome and Firefox extension · everything runs on your own device</p>
 
 <p align="center"><a href="../../releases/latest"><b>⬇ Download the latest release</b></a></p>
 
@@ -26,8 +26,9 @@ Every [release](../../releases) has:
 
 | File | For |
 |---|---|
-| `Knightlingo-<version>-arm64-v8a.apk` | Android 14 or newer, 64-bit ARM phones |
+| `Knightlingo-<version>-arm64-v8a.apk` | Android 13 or newer, 64-bit ARM phones |
 | `Knightlingo-Extension-<version>.zip` | Chrome, Edge, Brave or another Chromium browser (version 116+) |
+| `Knightlingo-Firefox-<version>.zip` | Firefox 140+ (unsigned build; see [Firefox add-on](#firefox-add-on)) |
 | `SHA256SUMS.txt` | Checksums to verify the downloads |
 
 ## Android app
@@ -44,14 +45,16 @@ Every [release](../../releases) has:
    - **Display over other apps:** for the dock and the arrow.
    - **Accessibility → Installed apps → Knightlingo Auto-play → On:** only needed for Auto-play, which taps the board for you. To use tips only, tap **Connect Tip only** instead.
    - **Notifications (optional):** shows that the screen connection is running.
-2. When Android asks what to share, choose **Single app → Duolingo**. Don't share the entire screen.
+2. When Android asks what to share, choose **Single app → Duolingo**. Don't share the entire screen. Android 13 has no such choice and shares the whole screen; Knightlingo then keeps its own dock and arrow out of what it reads.
 
 ### Use
 
 1. Open a chess match in Duolingo. The dock appears at the top of the screen.
 2. Tap **♞** to turn Tip on. On your turn an arrow shows the best move, and the dock shows it as text, e.g. `♞ b8 → c6`.
-3. Tap **▶** to start Auto-play, or **■** to stop it and play by hand.
-4. Drag the dock off the board if it is in the way. Long-press **♞** to disconnect.
+3. Tap the text to see **why** the move is good, in plain words. Turn on **Learn** to have each of your moves graded and explained.
+4. Tap **a1** to show the board coordinates (a–h, 1–8), which Duolingo leaves out. Tap **⇄** next to your colour if it was detected wrong.
+5. Tap **▶** to start Auto-play, or **■** to stop it and play by hand.
+6. Drag the dock off the board if it is in the way. Long-press **♞** to disconnect.
 
 Screen sharing has to be approved again each time you connect; the other permissions are remembered.
 
@@ -74,6 +77,14 @@ To update, unzip the new version over the same folder and click the reload **↻
 
 The first suggestion takes a moment while the engine loads. When a pawn promotes during Auto-play, choose the promotion piece yourself.
 
+## Firefox add-on
+
+Install the signed add-on from Mozilla when it is listed there; Firefox only keeps signed add-ons
+installed. To try the unsigned build, open `about:debugging#/runtime/this-firefox`, choose **Load
+Temporary Add-on…** and pick the zip; it is removed when Firefox closes. It works like the Chrome
+version. If the dock doesn't appear, allow Knightlingo on www.duolingo.com from the extensions
+(puzzle-piece) menu.
+
 ## Fair play
 
 Use Auto-play against Oscar or for practice. Using it in games against other people may break Duolingo's terms and isn't fair to your opponent.
@@ -86,7 +97,7 @@ Use Auto-play against Oscar or for practice. Using it in games against other peo
 ./gradlew testDebugUnitTest assembleDebug
 ```
 
-Signed release: `scripts/release.ps1 -KeyStore <your.jks> -PasswordFile <password-file>`. Output goes to `artifacts/release-<version>/`.
+Release: `scripts/release.ps1 -KeyStore <your.jks> -PasswordFile <password-file>` builds the signed APK, the Chrome and Firefox zips, the source zip for addons.mozilla.org and `SHA256SUMS.txt` into `artifacts/release-<version>/`. The app (`app/build.gradle.kts`) and the extension (`extension/static/manifest.json`, `extension/package.json`) must carry the same version.
 
 **Extension** (Node 20+):
 
