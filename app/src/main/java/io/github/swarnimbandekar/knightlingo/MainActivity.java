@@ -22,6 +22,13 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 public final class MainActivity extends Activity {
+    /** Android 13 has no single-app sharing; it always shares the whole screen. */
+    private static final boolean WHOLE_SCREEN_ONLY = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
+    private static final String SHARE_STEP = WHOLE_SCREEN_ONLY ? "Allow screen sharing when asked, then open the Duolingo game."
+            : "Share ‘Single app → Duolingo’ when asked.";
+    private static final String SHARE_HINT = WHOLE_SCREEN_ONLY ? "In the sharing dialog, tap ‘Start now’, then open the Duolingo game."
+            : "In the sharing dialog, select ‘Single app → Duolingo’.";
+
     private static final int REQUEST_CAPTURE = 40, REQUEST_NOTIFICATION = 41;
     private enum Pending { NONE, OVERLAY, TOUCH, NOTIFICATION }
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -109,7 +116,7 @@ public final class MainActivity extends Activity {
         how.setBackground(Ui.card(this));
         Ui.add(how, Ui.label(this, "How it works", Ui.BLUE), 0);
         String[] steps = {
-                "Share ‘Single app → Duolingo’ when asked.",
+                SHARE_STEP,
                 "On the game screen, switch TIP and Auto-play on or off.",
                 "Stop Auto-play any time to play by hand.",
                 "Drag the panel to move it. Tap buttons briefly."};
@@ -196,7 +203,7 @@ public final class MainActivity extends Activity {
         }
         preparing = false;
         captureRequested = true;
-        hint = "In the sharing dialog, select ‘Single app → Duolingo’.";
+        hint = SHARE_HINT;
         Log.i("ChessTip", "SETUP_READY touch=" + prepareTouch);
         MediaProjectionManager manager = getSystemService(MediaProjectionManager.class);
         startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_CAPTURE);

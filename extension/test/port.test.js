@@ -177,6 +177,79 @@ test('a fresh tab takes the en passant square from a tinted double pawn step', (
   assert.equal(tracker.fen().split(' ')[3], 'e3');
 });
 
+// An endgame where the kings have swapped ends: the pawns, not the kings, say which side is down.
+const SWAPPED_KINGS = '4K3/8/p7/8/1P6/P7/2P5/4k3 b - - 0 1';
+
+test('a fresh tab reads the side from the pawns when the kings have crossed the board', () => {
+  const tracker = new GameTracker();
+  const seen = observation(SWAPPED_KINGS, true, 'b4');
+  for (let i = 0; i < 3; i++) tracker.accept(seen);
+  assert.equal(tracker.lastEvent, 'midgame');
+  assert.equal(tracker.whiteBottom, true);
+});
+
+test('a wrong side is turned round once a pawn is seen stepping up the screen', () => {
+  const board = new Chess();
+  for (const san of ['e4', 'e5', 'Nf3', 'Nc6']) board.move(san);
+  const tracker = new GameTracker(board.fen(), false); // guessed Black, but White is at the bottom
+  const before = observation(board.fen(), true);
+  tracker.accept(before); tracker.accept(before);
+  assert.equal(tracker.whiteBottom, false);
+  board.move('d4');
+  const after = observation(board.fen(), true, 'd4');
+  let fixed = false;
+  for (let i = 0; i < 3 && !fixed; i++) fixed = tracker.accept(after);
+  assert.ok(fixed);
+  assert.equal(tracker.lastEvent, 'side-fixed');
+  assert.equal(tracker.whiteBottom, true);
+  assert.equal(tracker.fen().split(' ').slice(0, 2).join(' '), board.fen().split(' ').slice(0, 2).join(' '));
+  assert.equal(tracker.myTurn(), false);
+});
+
+test('two pieces picked up from the other army turn the side round too', () => {
+  const board = new Chess();
+  for (const san of ['e4', 'e5', 'Nf3', 'Nc6']) board.move(san);
+  const tracker = new GameTracker(board.fen(), false);
+  const screen = observation(board.fen(), true);
+  const pick = (cell) => Object.assign(Object.create(Object.getPrototypeOf(screen)), screen, { selectedCell: cell });
+  // The e1 king (row 7, col 4), then the d1 queen (row 7, col 3): White pieces at the bottom.
+  for (const cell of [60, 59]) { tracker.accept(pick(cell)); tracker.accept(pick(cell)); }
+  assert.equal(tracker.whiteBottom, true);
+  assert.equal(tracker.sideSource, 'evidence');
+});
+
+test('a side set by the player sticks until a new game', () => {
+  const tracker = new GameTracker();
+  for (let i = 0; i < 3; i++) tracker.accept(observation(SWAPPED_KINGS, true, 'b4'));
+  assert.equal(tracker.whiteBottom, true);
+  tracker.setSide(false, observation(SWAPPED_KINGS, true, 'b4'));
+  assert.equal(tracker.whiteBottom, false);
+  assert.equal(tracker.sideSource, 'manual');
+  // A White pawn steps up the screen, which would normally turn the side round.
+  const board = new Chess(SWAPPED_KINGS);
+  board.move('a6a5'); board.move('c2c3');
+  for (let i = 0; i < 6; i++) tracker.accept(observation(board.fen(), true, 'c3'));
+  assert.equal(tracker.whiteBottom, false, 'pawn evidence never overrides the player');
+  // A fresh game from the initial position is settled from the board again.
+  const fresh = new Chess().fen();
+  for (let i = 0; i < 6; i++) tracker.accept(observation(fresh, true));
+  assert.equal(tracker.whiteBottom, true);
+  assert.equal(tracker.sideSource, 'start');
+});
+
+test('a new level with more pieces on the board forgets the old game and its side', () => {
+  const tracker = new GameTracker();
+  for (let i = 0; i < 3; i++) tracker.accept(observation(SWAPPED_KINGS, true, 'b4'));
+  assert.equal(tracker.whiteBottom, true);
+  const board = new Chess();
+  for (const san of ['e4', 'e5', 'Nf3', 'Nc6']) board.move(san);
+  let ok = false;
+  for (let i = 0; i < 4 && !ok; i++) ok = tracker.accept(observation(board.fen(), false, 'c6'));
+  assert.ok(ok);
+  assert.equal(tracker.lastEvent, 'midgame');
+  assert.equal(tracker.whiteBottom, false);
+});
+
 test('tips classify captures, castling and promotions', () => {
   const cases = [
     [new Chess().fen(), 'e2e4', false],

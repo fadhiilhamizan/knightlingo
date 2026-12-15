@@ -12,6 +12,11 @@ const COLD_START_FRAMES = 3;
 const NEW_GAME_FRAMES = 5;
 /** How much lower, in rows on average, one army must sit before it counts as the bottom side. */
 const MIN_SIDE_LEAD = 1;
+/**
+ * Evidence against the side in use needed before it is turned round: a pawn seen stepping toward
+ * the other edge counts 2 (pawns never move backwards), a piece the player picks up counts 1.
+ */
+const SIDE_FLIP_VOTES = 2;
 const START = new Chess().fen();
 const placement = (fen) => fen.split(' ')[0];
 
@@ -19,6 +24,13 @@ export class GameTracker {
   constructor(savedFen = null, savedWhiteBottom = true) {
     this.board = null;
     this.whiteBottom = savedWhiteBottom;
+    /** Why whiteBottom is trusted: 'start', 'evidence', 'manual', 'guess', or null before any game. */
+    this.sideSource = savedFen ? 'guess' : null;
+    /** Evidence collected against whiteBottom since the last evidence for it. */
+    this.against = 0;
+    /** The last stable, fully read board, in screen order: pawn steps are measured against it. */
+    this.lastStable = null;
+    this.lastSelected = -1;
     this.pending = null;
     this.stableCount = 0;
     this.desync = 0;
@@ -35,6 +47,14 @@ export class GameTracker {
     this.stableCount = raw === this.pending ? this.stableCount + 1 : 1;
     this.pending = raw;
     if (this.stableCount < 2) { this.lastEvent = 'unstable'; return false; }
+    if (this.stableCount === 2) {
+      if (this.board && observation.certain() && pieceCount(observation.cells) > pieceCount(placementCells(this.board))) {
+        // More pieces than the game being followed has left: a new game (a level may start from any
+        // position, and with either colour), so nothing from the old one carries over.
+        this.board = null; this.sideSource = null; this.against = 0;
+      }
+    }
+    if (this.weigh(observation, this.stableCount === 2)) return true;
     if (this.board) {
       if (observation.matches(placement(this.board.fen()), this.whiteBottom)) { this.desync = 0; this.lastEvent = 'same'; return true; }
       const matched = findSuccessor(this.board, observation, this.whiteBottom);
@@ -47,10 +67,11 @@ export class GameTracker {
     for (const direction of [true, false]) {
       const observed = observation.placement(direction);
       const start = new Chess();
-      if (placement(start.fen()) === observed) { this.board = start; this.whiteBottom = direction; this.lastEvent = 'start'; return true; }
-      for (const move of start.moves({ verbose: true })) {
+      const againstPlayer = this.sideSource === 'manual' && direction !== this.whiteBottom;
+      if (placement(start.fen()) === observed) { this.startFrom(start, direction); this.lastEvent = 'start'; return true; }
+      for (const move of againstPlayer ? [] : start.moves({ verbose: true })) {
         start.move(move);
-        if (placement(start.fen()) === observed) { this.board = start; this.whiteBottom = direction; this.lastEvent = 'start+1'; return true; }
+        if (placement(start.fen()) === observed) { this.startFrom(start, direction); this.lastEvent = 'start+1'; return true; }
         start.undo();
       }
     }
@@ -60,9 +81,10 @@ export class GameTracker {
     // the stable placement, keeping the side already established.
     const cold = !this.board;
     if (cold ? this.stableCount >= COLD_START_FRAMES : ++this.desync >= RESYNC_AFTER) {
-      const whiteBottom = cold ? orientation(observation) : this.whiteBottom;
+      const whiteBottom = !cold || this.sideSource ? this.whiteBottom : orientation(observation);
       const rebuilt = whiteBottom === null ? null : rebuild(observation, whiteBottom, !cold);
       if (rebuilt) {
+        if (cold && !this.sideSource) { this.sideSource = 'guess'; this.against = 0; }
         this.board = rebuilt; this.whiteBottom = whiteBottom; this.desync = 0;
         this.lastEvent = cold ? 'midgame' : 'rebuild';
         return true;
@@ -71,6 +93,63 @@ export class GameTracker {
     }
     this.lastEvent = this.board ? `desync-${this.desync}` : 'no-history';
     return false;
+  }
+
+  startFrom(board, whiteBottom) {
+    this.board = board; this.whiteBottom = whiteBottom; this.sideSource = 'start'; this.against = 0;
+  }
+
+  /**
+   * The player says which colour is theirs. The position is rebuilt from the board now on screen
+   * with that side at the bottom, and evidence can no longer turn it round until a new game.
+   */
+  setSide(whiteBottom, observation) {
+    this.whiteBottom = whiteBottom;
+    this.sideSource = 'manual';
+    this.against = 0;
+    this.desync = 0;
+    this.board = observation && observation.certain() ? rebuild(observation, whiteBottom, true) : null;
+    this.lastEvent = 'manual';
+    return !!this.board;
+  }
+
+  /**
+   * Checks a newly stable frame for signs of which side is at the bottom: a pawn that stepped
+   * (pawns only go forward) or a piece the player picked up. Enough evidence against the side in
+   * use turns it round and rebuilds the position. True when that just happened.
+   */
+  weigh(observation, fresh) {
+    const votes = [];
+    if (fresh && observation.certain()) {
+      const pawn = pawnStep(this.lastStable, observation.cells);
+      if (pawn !== null) votes.push([pawn, 2]);
+      this.lastStable = observation.cells.slice();
+    }
+    const selected = observation.selectedCell;
+    if (selected >= 0 && selected !== this.lastSelected && !observation.uncertain[selected]) {
+      const piece = observation.cells[selected];
+      if (piece !== '.') votes.push([piece === piece.toUpperCase(), 1]);
+    }
+    this.lastSelected = selected;
+    if (this.sideSource === 'manual') return false;
+    if (!this.sideSource) {
+      // No game yet: the first clear sign settles the side for the cold start.
+      const [strongest] = votes.sort((a, b) => b[1] - a[1]);
+      if (strongest) { this.whiteBottom = strongest[0]; this.sideSource = 'evidence'; }
+      return false;
+    }
+    for (const [whiteBottom, weight] of votes) {
+      if (whiteBottom === this.whiteBottom) { this.against = 0; continue; }
+      this.against += weight;
+    }
+    if (this.against < SIDE_FLIP_VOTES) return false;
+    this.whiteBottom = !this.whiteBottom;
+    this.sideSource = 'evidence';
+    this.against = 0;
+    this.desync = 0;
+    this.board = observation.certain() ? rebuild(observation, this.whiteBottom, true) : null;
+    this.lastEvent = 'side-fixed';
+    return !!this.board;
   }
 
   fen() { return this.board ? this.board.fen() : null; }
@@ -96,11 +175,12 @@ function isOpening(observation) {
 }
 
 /**
- * Which side sits at the bottom, from where each army stands: pieces (and above all pawns and the
- * king) stay mostly on their own half. Returns null when the board is too mixed to tell.
+ * Which side sits at the bottom, from where each army stands: pieces, and above all pawns, stay
+ * mostly on their own half. Returns null when the board is too mixed to tell.
  */
 function orientation(observation) {
-  const weight = { p: 2, k: 2 };
+  // Pawns only ever move forward, so they say the most; a king may walk anywhere in an endgame.
+  const weight = { p: 3 };
   let white = 0, whiteWeight = 0, black = 0, blackWeight = 0;
   observation.cells.forEach((piece, index) => {
     if (piece === '.' || observation.uncertain[index]) return;
@@ -154,6 +234,36 @@ function passant(observation, whiteBottom, moved) {
   if (moved === 'P' && rank === 4 && at(3) === '.' && at(2) === '.') return file + '3';
   if (moved === 'p' && rank === 5 && at(6) === '.' && at(7) === '.') return file + '6';
   return '-';
+}
+
+const isPiece = (piece) => piece !== '.';
+const pieceCount = (cells) => cells.filter(isPiece).length;
+function placementCells(board) {
+  return placement(board.fen()).replace(/\d/g, (d) => '.'.repeat(+d)).replace(/\//g, '').split('');
+}
+
+/**
+ * Which side is at the bottom, judged from one pawn step between two screen boards: a pawn that
+ * went up the screen belongs to the bottom side. Null when no single clear pawn step is seen.
+ */
+function pawnStep(before, after) {
+  if (!before) return null;
+  let verdict = null;
+  for (const pawn of ['P', 'p']) {
+    const left = [], arrived = [];
+    for (let i = 0; i < 64; i++) {
+      if (before[i] === pawn && after[i] !== pawn) left.push(i);
+      if (after[i] === pawn && before[i] !== pawn) arrived.push(i);
+    }
+    if (left.length !== 1 || arrived.length !== 1) continue;
+    const rows = Math.trunc(left[0] / 8) - Math.trunc(arrived[0] / 8); // > 0: moved up the screen
+    const cols = Math.abs(left[0] % 8 - arrived[0] % 8);
+    if (cols > 1 || Math.abs(rows) < 1 || Math.abs(rows) > 2 || (cols === 1 && Math.abs(rows) !== 1)) continue;
+    const whiteBottom = (rows > 0) === (pawn === 'P');
+    if (verdict !== null && verdict !== whiteBottom) return null;
+    verdict = whiteBottom;
+  }
+  return verdict;
 }
 
 function findSuccessor(current, observed, whiteBottom) {

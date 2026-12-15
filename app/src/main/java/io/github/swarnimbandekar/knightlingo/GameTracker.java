@@ -28,6 +28,18 @@ final class GameTracker {
     private static final int NEW_GAME_FRAMES = 5;
     /** How much lower, in rows on average, one army must sit before it counts as the bottom side. */
     private static final double MIN_SIDE_LEAD = 1;
+    /**
+     * Evidence against the side in use needed before it is turned round: a pawn seen stepping toward
+     * the other edge counts 2 (pawns never move backwards), a piece the player picks up counts 1.
+     */
+    private static final int SIDE_FLIP_VOTES = 2;
+    /** Why whiteBottom is trusted: "start", "evidence", "manual", "guess", or null before any game. */
+    String sideSource;
+    /** Evidence collected against whiteBottom since the last evidence for it. */
+    private int against;
+    /** The last stable, fully read board, in screen order: pawn steps are measured against it. */
+    private char[] lastStable;
+    private int lastSelected = -1;
 
     GameTracker() {}
 
@@ -38,6 +50,7 @@ final class GameTracker {
                 saved.loadFromFen(savedFen);
                 board = saved;
                 whiteBottom = savedWhiteBottom;
+                sideSource = "guess";
             } catch (RuntimeException ignored) { board = null; }
         }
     }
@@ -48,6 +61,13 @@ final class GameTracker {
         stableCount = raw.equals(pending) ? stableCount + 1 : 1;
         pending = raw;
         if (stableCount < 2) { lastEvent = "unstable"; return false; }
+        if (stableCount == 2 && board != null && observation.certain()
+                && pieceCount(observation.cells()) > pieceCount(placement(board).toCharArray())) {
+            // More pieces than the game being followed has left: a new game (a level may start from any
+            // position, and with either colour), so nothing from the old one carries over.
+            board = null; sideSource = null; against = 0;
+        }
+        if (weigh(observation, stableCount == 2)) return true;
         if (board != null) {
             if (observation.matches(placement(board), whiteBottom)) { desync = 0; lastEvent = "same"; return true; }
             String matched = findSuccessor(board, observation, whiteBottom);
@@ -60,10 +80,11 @@ final class GameTracker {
         for (boolean direction : new boolean[]{true, false}) {
             String observed = observation.placement(direction);
             Board start = new Board();
-            if (placement(start).equals(observed)) { board = start; whiteBottom = direction; lastEvent = "start"; return true; }
-            for (Move move : start.legalMoves()) {
+            boolean againstPlayer = "manual".equals(sideSource) && direction != whiteBottom;
+            if (placement(start).equals(observed)) { startFrom(start, direction); lastEvent = "start"; return true; }
+            for (Move move : againstPlayer ? List.<Move>of() : start.legalMoves()) {
                 start.doMove(move);
-                if (placement(start).equals(observed)) { board = start; whiteBottom = direction; lastEvent = "start+1"; return true; }
+                if (placement(start).equals(observed)) { startFrom(start, direction); lastEvent = "start+1"; return true; }
                 start.undoMove();
             }
         }
@@ -73,9 +94,10 @@ final class GameTracker {
         // placement, keeping the side already established.
         boolean cold = board == null;
         if (cold ? stableCount >= COLD_START_FRAMES : ++desync >= RESYNC_AFTER) {
-            Boolean side = cold ? orientation(observation) : Boolean.valueOf(whiteBottom);
+            Boolean side = !cold || sideSource != null ? Boolean.valueOf(whiteBottom) : orientation(observation);
             Board rebuilt = side == null ? null : rebuild(observation, side, !cold);
             if (rebuilt != null) {
+                if (cold && sideSource == null) { sideSource = "guess"; against = 0; }
                 board = rebuilt; whiteBottom = side; desync = 0;
                 lastEvent = cold ? "midgame" : "rebuild";
                 return true;
@@ -84,6 +106,94 @@ final class GameTracker {
         }
         lastEvent = board != null ? "desync-" + desync : "no-history";
         return false;
+    }
+
+    private void startFrom(Board start, boolean direction) {
+        board = start; whiteBottom = direction; sideSource = "start"; against = 0;
+    }
+
+    /**
+     * The player says which colour is theirs. The position is rebuilt from the board now on screen
+     * with that side at the bottom, and evidence can no longer turn it round until a new game.
+     */
+    boolean setSide(boolean side, BoardVision.Observation observation) {
+        whiteBottom = side;
+        sideSource = "manual";
+        against = 0;
+        desync = 0;
+        board = observation != null && observation.certain() ? rebuild(observation, side, true) : null;
+        lastEvent = "manual";
+        return board != null;
+    }
+
+    /**
+     * Checks a stable frame for signs of which side is at the bottom: a pawn that stepped (pawns
+     * only go forward) or a piece the player picked up. Enough evidence against the side in use turns
+     * it round and rebuilds the position. True when that just happened.
+     */
+    private boolean weigh(BoardVision.Observation observation, boolean fresh) {
+        List<boolean[]> votes = new ArrayList<>(); // {whiteBottom, strong}
+        if (fresh && observation.certain()) {
+            Boolean pawn = pawnStep(lastStable, observation.cells());
+            if (pawn != null) votes.add(new boolean[]{pawn, true});
+            lastStable = observation.cells().clone();
+        }
+        int selected = observation.selectedCell();
+        if (selected >= 0 && selected != lastSelected && (observation.uncertain() >> selected & 1) == 0) {
+            char piece = observation.cells()[selected];
+            if (piece != '.') votes.add(new boolean[]{Character.isUpperCase(piece), false});
+        }
+        lastSelected = selected;
+        if ("manual".equals(sideSource)) return false;
+        if (sideSource == null) {
+            // No game yet: the first clear sign settles the side for the cold start.
+            boolean[] strongest = null;
+            for (boolean[] vote : votes) if (strongest == null || (vote[1] && !strongest[1])) strongest = vote;
+            if (strongest != null) { whiteBottom = strongest[0]; sideSource = "evidence"; }
+            return false;
+        }
+        for (boolean[] vote : votes) {
+            if (vote[0] == whiteBottom) { against = 0; continue; }
+            against += vote[1] ? 2 : 1;
+        }
+        if (against < SIDE_FLIP_VOTES) return false;
+        whiteBottom = !whiteBottom;
+        sideSource = "evidence";
+        against = 0;
+        desync = 0;
+        board = observation.certain() ? rebuild(observation, whiteBottom, true) : null;
+        lastEvent = "side-fixed";
+        return board != null;
+    }
+
+    private static int pieceCount(char[] cells) {
+        int count = 0;
+        for (char c : cells) if (Character.isLetter(c)) count++;
+        return count;
+    }
+
+    /**
+     * Which side is at the bottom, judged from one pawn step between two screen boards: a pawn that
+     * went up the screen belongs to the bottom side. Null when no single clear pawn step is seen.
+     */
+    static Boolean pawnStep(char[] before, char[] after) {
+        if (before == null) return null;
+        Boolean verdict = null;
+        for (char pawn : new char[]{'P', 'p'}) {
+            int left = -1, arrived = -1, lefts = 0, arrivals = 0;
+            for (int i = 0; i < 64; i++) {
+                if (before[i] == pawn && after[i] != pawn) { left = i; lefts++; }
+                if (after[i] == pawn && before[i] != pawn) { arrived = i; arrivals++; }
+            }
+            if (lefts != 1 || arrivals != 1) continue;
+            int rows = left / 8 - arrived / 8; // > 0: moved up the screen
+            int cols = Math.abs(left % 8 - arrived % 8);
+            if (cols > 1 || Math.abs(rows) < 1 || Math.abs(rows) > 2 || (cols == 1 && Math.abs(rows) != 1)) continue;
+            boolean side = (rows > 0) == (pawn == 'P');
+            if (verdict != null && verdict != side) return null;
+            verdict = side;
+        }
+        return verdict;
     }
 
     /** True when the board shows the initial position, or it after one white move, either way up. */
@@ -103,8 +213,8 @@ final class GameTracker {
     }
 
     /**
-     * Which side sits at the bottom, from where each army stands: pieces (and above all pawns and the
-     * king) stay mostly on their own half. Returns null when the board is too mixed to tell.
+     * Which side sits at the bottom, from where each army stands: pieces, and above all pawns, stay
+     * mostly on their own half. Returns null when the board is too mixed to tell.
      */
     private static Boolean orientation(BoardVision.Observation observation) {
         double white = 0, whiteWeight = 0, black = 0, blackWeight = 0;
@@ -113,7 +223,8 @@ final class GameTracker {
             char piece = cells[index];
             if (piece == '.' || (observation.uncertain() >> index & 1) != 0) continue;
             char kind = Character.toLowerCase(piece);
-            int row = index / 8, weight = kind == 'p' || kind == 'k' ? 2 : 1;
+            // Pawns only ever move forward, so they say the most; a king may walk anywhere in an endgame.
+            int row = index / 8, weight = kind == 'p' ? 3 : 1;
             if (Character.isUpperCase(piece)) { white += row * weight; whiteWeight += weight; }
             else { black += row * weight; blackWeight += weight; }
         }

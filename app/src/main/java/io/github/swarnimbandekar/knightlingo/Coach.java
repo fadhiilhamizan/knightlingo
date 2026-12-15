@@ -11,6 +11,7 @@ import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * Learning mode: works out which moves were played, grades them against Stockfish, and builds the
@@ -238,7 +239,7 @@ final class Coach {
             for (Entry move : moves) { counts.merge(move.kind(), 1, Integer::sum); sum += move.accuracy(); }
             Double accuracy = moves.isEmpty() ? null : sum / moves.size();
             List<Entry> worst = moves.stream().filter(m -> m.kind().slip())
-                    .sorted(Comparator.comparingDouble(Entry::drop).reversed()).limit(5).toList();
+                    .sorted(Comparator.comparingDouble(Entry::drop).reversed()).limit(5).collect(Collectors.toUnmodifiableList());
             return new Summary(moves.size(), accuracy, counts, worst);
         }
     }

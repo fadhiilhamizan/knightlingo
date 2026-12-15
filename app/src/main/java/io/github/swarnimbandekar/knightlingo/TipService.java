@@ -65,10 +65,19 @@ public final class TipService extends Service {
     private Handler imageHandler;
     private WindowManager windows;
     private LinearLayout panel;
-    private Button toggle;
-    private Button autoButton;
-    private Button learnButton;
-    private Button reviewButton;
+    private DockButton toggle;
+    private DockButton autoButton;
+    private DockButton learnButton;
+    private DockButton reviewButton;
+    private View dotView;
+    /** The colour chip in the status row: shows the detected side, and swaps it when tapped. */
+    private TextView sideChip;
+    private String sideChipKey = "";
+    /** Set on the main thread when the player swaps sides; the vision thread applies it. */
+    private volatile boolean swapSideRequested;
+    private volatile long boardSeenAt = -1;
+    private TextView foldLabel;
+    private CappedScroll cardScroll;
     /** The dock's second layer, below the buttons: the full card when the status is tapped. */
     private LinearLayout cardBody;
     private Object cardKey;
@@ -100,11 +109,26 @@ public final class TipService extends Service {
     /** A finished game's review waiting to be shown; shown by the dock in Learn mode. */
     volatile LearnSession.Finished reviewToShow;
     private volatile long engineRetryAt;
-    private TextView reasonLabel;
-    private boolean expanded;
+    /** The card under the status line is open, as in the extension; tapping the status folds it. */
+    private boolean expanded = true;
     private volatile boolean capturedVisible = true;
     private volatile int probeX = -1, probeY = -1;
     private volatile boolean wholeScreenDetected;
+    /**
+     * Android 13 can only share the whole display, which includes our own overlays. The dock and
+     * the review are then kept out of the capture, and the hint arrow steps aside for clean reads.
+     */
+    private final boolean fullDisplay = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
+    /** Frames can lag the screen by a few vsyncs; reads right after the arrow changes are skipped. */
+    private static final long ARROW_SETTLE_MS = 160;
+    private volatile ArrowGuard.Shown arrowShown;
+    private volatile long arrowChangedAt;
+    private volatile boolean arrowSuppressed;
+    private int[] cleanSamples;
+    /** Reused copy of the frame's pixels (image thread only). */
+    private byte[] pixelCopy;
+    private ArrowGuard.Region cleanRegion;
+    private BoardVision.Observation cleanObservation;
     private final AutoPlay auto = new AutoPlay();
     private final PanelStatus panelStatus = new PanelStatus();
     private long statusWindowAt = -1;
@@ -285,20 +309,29 @@ public final class TipService extends Service {
 
     private void readBoard(Image image) {
         if (!capturedVisible) return;
+        // One bulk copy per read: the vision samples hundreds of thousands of pixels, and reading
+        // each through the direct buffer and Image.Plane getters took about a second per frame.
         Image.Plane plane = image.getPlanes()[0];
-        ByteBuffer pixels = plane.getBuffer();
+        ByteBuffer source = plane.getBuffer().duplicate();
+        source.rewind();
+        int length = source.remaining();
+        if (pixelCopy == null || pixelCopy.length < length) pixelCopy = new byte[length];
+        source.get(pixelCopy, 0, length);
+        byte[] pixels = pixelCopy;
+        int stride = plane.getRowStride(), step = plane.getPixelStride();
+        int width = image.getWidth(), height = image.getHeight();
         BoardVision.Frame frame = new BoardVision.Frame() {
-            @Override public int width() { return image.getWidth(); }
-            @Override public int height() { return image.getHeight(); }
+            @Override public int width() { return width; }
+            @Override public int height() { return height; }
             @Override public int rgb(int x, int y) {
-                int offset = y * plane.getRowStride() + x * plane.getPixelStride();
-                return (pixels.get(offset) & 255) << 16 | (pixels.get(offset + 1) & 255) << 8 | pixels.get(offset + 2) & 255;
+                int offset = y * stride + x * step;
+                return (pixels[offset] & 255) << 16 | (pixels[offset + 1] & 255) << 8 | pixels[offset + 2] & 255;
             }
         };
         // Only the selected Duolingo task may be captured. A full-display capture includes our
         // mint button, then our arrows, creating a recognition feedback loop. Fail with a stable
         // instruction instead of repeatedly hiding and repainting a move.
-        if (tipOn && probeX >= 0 && probeX < frame.width() && probeY >= 0 && probeY < frame.height()) {
+        if (!fullDisplay && tipOn && probeX >= 0 && probeX < frame.width() && probeY >= 0 && probeY < frame.height()) {
             int pixel = frame.rgb(probeX, probeY);
             if (Math.abs(((pixel >> 16) & 255) - android.graphics.Color.red(Ui.PROBE)) < 8
                     && Math.abs(((pixel >> 8) & 255) - android.graphics.Color.green(Ui.PROBE)) < 8
@@ -313,26 +346,58 @@ public final class TipService extends Service {
             main.post(this::showCurrentTip);
             return;
         }
+        android.view.WindowMetrics metrics = windows.getMaximumWindowMetrics();
+        Rect screen = metrics.getBounds();
+        android.graphics.Insets insets = metrics.getWindowInsets().getInsetsIgnoringVisibility(
+                android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());
+        float scale = screen.width() / (float) image.getWidth();
+        int captureHeight = Math.round(image.getHeight() * scale);
+        int offset = Math.abs(captureHeight - (screen.height() - insets.top - insets.bottom)) <= 3
+                || Math.abs(captureHeight - (screen.height() - insets.top)) <= 3 ? insets.top : 0;
+        ArrowGuard.Shown shown = arrowShown;
+        if (fullDisplay) {
+            // Our own arrow is in this frame: never read pieces through it.
+            if (SystemClock.elapsedRealtime() - arrowChangedAt < ARROW_SETTLE_MS) return;
+            if (shown != null && (cleanObservation == null || ArrowGuard.changed(cleanSamples, frame, cleanRegion, shown))) {
+                main.post(() -> { arrowSuppressed = true; showCurrentTip(); });
+                return;
+            }
+        }
         long readStarted = SystemClock.elapsedRealtime();
-        boardReads++;
-        BoardVision.Observation observation = vision.read(frame);
-        long readMillis = SystemClock.elapsedRealtime() - readStarted;
-        failedReadMillis = observation == null ? readMillis : 0;
-        if (observation != null) {
-            android.view.WindowMetrics metrics = windows.getMaximumWindowMetrics();
-            Rect screen = metrics.getBounds();
-            android.graphics.Insets insets = metrics.getWindowInsets().getInsetsIgnoringVisibility(
-                    android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());
-            float scale = screen.width() / (float) image.getWidth();
-            int captureHeight = Math.round(image.getHeight() * scale);
-            int offset = Math.abs(captureHeight - (screen.height() - insets.top - insets.bottom)) <= 3
-                    || Math.abs(captureHeight - (screen.height() - insets.top)) <= 3 ? insets.top : 0;
-            observation = new BoardVision.Observation(Math.round(observation.left() * scale),
-                    Math.round(observation.top() * scale) + offset, Math.round(observation.size() * scale),
-                    observation.cells(), observation.error(), observation.selectedCell(), observation.uncertain(),
-                    observation.highlight());
+        BoardVision.Observation observation;
+        long readMillis = 0;
+        if (fullDisplay && shown != null) {
+            observation = cleanObservation; // unchanged around the arrow: still the clean read
+            failedReadMillis = 0;
+        } else {
+            boardReads++;
+            observation = vision.read(frame);
+            readMillis = SystemClock.elapsedRealtime() - readStarted;
+            failedReadMillis = observation == null ? readMillis : 0;
+            if (observation != null) {
+                if (fullDisplay) {
+                    cleanRegion = new ArrowGuard.Region(observation.left(), observation.top(), observation.size(), scale, offset);
+                    cleanSamples = ArrowGuard.sample(frame, cleanRegion);
+                }
+                observation = new BoardVision.Observation(Math.round(observation.left() * scale),
+                        Math.round(observation.top() * scale) + offset, Math.round(observation.size() * scale),
+                        observation.cells(), observation.error(), observation.selectedCell(), observation.uncertain(),
+                        observation.highlight());
+            }
+            if (fullDisplay) {
+                cleanObservation = observation;
+                if (arrowSuppressed) main.post(() -> { arrowSuppressed = false; showCurrentTip(); });
+            }
         }
         observedAt = SystemClock.elapsedRealtime();
+        if (observation != null) boardSeenAt = observedAt;
+        if (swapSideRequested) {
+            swapSideRequested = false;
+            boolean side = !tracker.whiteBottom();
+            tracker.setSide(side, observation);
+            observedFen = null; // the next confirmed position starts the game's review over
+            Log.i(TAG, "SIDE_SET_BY_PLAYER " + (side ? "White" : "Black"));
+        }
         reliable = tracker.accept(observation);
         if (!reliable) {
             if (unreadableSince < 0) unreadableSince = observedAt;
@@ -469,53 +534,69 @@ public final class TipService extends Service {
             panelStatus.reset();
             statusWindowAt = windowAt;
         }
-        boolean colorsKnown = position != null && capturedVisible && !wholeScreenDetected
-                && now - position.seenAt() < 1500
-                && (touch == null || position.seenAt() > windowAt);
-        String players = colorsKnown ? (position.whiteBottom() ? "♔ " : "♚ ") : "";
+        String side = ""; // the colour has its own chip in the status row
+        updateSideChip(now);
         boolean learning = learnOn && !auto.enabled() && reliable && !observedTerminal && !ready;
-        String label = players + (auto.waitingForNextGame() ? "Next game" : waiting ? "Confirming"
-                : learning ? (myTurn ? (tipOn ? "Your turn" : "Your turn · guess!") : "Opponent’s turn") : coachStatus);
+        String pending = learning ? session.pendingSan() : null;
+        String label = auto.waitingForNextGame() ? "Game over"
+                : auto.promotionPending() ? side + "Choose a promotion"
+                : waiting ? side + (auto.waitingForMove() ? "Checking the move…" : !inputWait.isEmpty() ? "Waiting" : "Re-reading the board…")
+                : pending != null ? "Grading " + pending + "…"
+                : learning ? side + (myTurn ? (tipOn ? "Your turn · finding a hint…" : "Your turn · guess!") : "Opponent’s turn")
+                : ready ? side + "Your turn"
+                : auto.enabled() && reliable && !observedTerminal ? side + (myTurn ? "Auto is thinking…" : "Auto · opponent’s turn")
+                : tipOn && reliable && myTurn && !observedTerminal && lastError == null ? side + "Thinking…"
+                : (reliable ? side : "") + coachStatus;
         String detail = wholeScreenDetected ? "Disconnect, then reconnect with ‘Single app → Duolingo’."
-                : !inputWait.isEmpty() ? inputWait : auto.promotionPending() ? "Confirming the promotion piece.\nYou can also choose it manually."
-                : auto.waitingForNextGame() ? "The game is over.\nOpen a new game to continue."
-                : auto.waitingForBoard() ? "Re-reading the board.\nAuto-play will continue when it is confirmed." + boardHint(now)
-                : auto.waitingForMove() ? "Checking that the move was applied.\nRetrying if needed."
-                : ready ? CoachCards.moveLine(observedFen, analysis.tip().move()) + "\n" + analysis.tip().feature() + "\n" + analysis.tip().continuation()
-                : lastError != null ? lastError : !auto.enabled() && !auto.note().isEmpty() ? auto.note()
-                : learnOn && !auto.enabled() && reliable ? learnDetail()
-                : !tipOn ? (auto.enabled() ? "Auto-play in progress" : "Tap ♞ for the best move, or 🎓 to practise guessing it")
-                : reliable && myTurn ? "Calculating the suggested move…" : coachDetail;
+                : !inputWait.isEmpty() ? inputWait : auto.promotionPending() ? "Pick the promotion piece on the board."
+                : auto.waitingForNextGame() ? "Open a new game to continue."
+                : auto.waitingForBoard() ? boardHint(now).trim()
+                : auto.waitingForMove() || ready || learning || auto.enabled() ? ""
+                : lastError != null ? lastError : !auto.note().isEmpty() ? auto.note()
+                : !reliable ? (coachDetail.isEmpty() ? "Keep the whole board visible on screen." : coachDetail.replace('\n', ' ')) + boardHint(now)
+                : observedTerminal ? (learnOn ? "Tap 📊 Review to see how you did." : "")
+                : !tipOn && myTurn ? "Tap ♞ Hint for the best move, or 🎓 Learn to practise guessing it." : "";
         PanelStatus.Text shown = panelStatus.update(now, new PanelStatus.Text(label, detail), waiting || !reliable || !fresh);
-        // Dot colour carries the state at a glance; the text stays to two short lines unless expanded.
         int dot = wholeScreenDetected || lastError != null ? Ui.RED : ready ? Ui.GREEN
-                : waiting || tipOn && !reliable ? Ui.YELLOW : auto.enabled() ? Ui.BLUE : learning ? Ui.PURPLE : tipOn ? Ui.GREEN : Ui.SUBTLE;
-        android.text.SpannableString title = new android.text.SpannableString("● " + shown.label());
-        title.setSpan(new android.text.style.ForegroundColorSpan(dot), 0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        if (!android.text.TextUtils.equals(frameLabel.getText(), title)) {
-            frameLabel.setText(title);
+                : waiting || (tipOn || learnOn) && !reliable || tipOn && myTurn && !observedTerminal ? Ui.YELLOW
+                : auto.enabled() || auto.waitingForNextGame() ? Ui.BLUE : pending != null || learning && myTurn ? Ui.PURPLE
+                : observedTerminal && reliable ? Ui.GREEN : tipOn ? Ui.GREEN : Ui.SUBTLE;
+        ((android.graphics.drawable.GradientDrawable) dotView.getBackground()).setColor(dot);
+        if (!android.text.TextUtils.equals(frameLabel.getText(), shown.label())) {
+            frameLabel.setText(shown.label());
             Log.i(TAG, "PANEL_STATUS " + shown.label().replace('\n', '|'));
         }
-        String compact = shown.detail();
-        if (!expanded) {
-            int line = compact.indexOf('\n');
-            if (line >= 0) compact = compact.substring(0, line);
-        }
-        List<CoachCards.Card> cards = expanded ? cards(ready ? analysis : null) : List.of();
-        if (!cards.isEmpty()) {
-            // The card holds the whole explanation; the status keeps its one-line summary.
-            int line = compact.indexOf('\n');
-            if (line >= 0) compact = compact.substring(0, line);
-        }
-        showCards(cards, ready ? analysis : null);
-        if (!android.text.TextUtils.equals(reasonLabel.getText(), compact)) reasonLabel.setText(compact);
-        reasonLabel.setMaxLines(expanded && cards.isEmpty() ? 8 : 1);
-        reasonLabel.setTextColor(ready ? Ui.TEXT : Ui.MUTED);
-        reasonLabel.setVisibility(compact.isEmpty() ? View.GONE : View.VISIBLE);
+        List<CoachCards.Card> cards = new java.util.ArrayList<>();
+        Coach.Entry theirs = learnOn && !auto.enabled() && reliable ? session.opponentVerdict() : null;
         if (ready) {
+            cards.add(CoachCards.tip(analysis.fen(), analysis.tip(), analysis.result()));
+            if (theirs != null) cards.add(CoachCards.opponent(theirs));
+        } else if (pending != null) {
+            cards.add(CoachCards.note("Comparing your move with Stockfish."));
+        } else if (learning) {
+            Coach.Entry verdict = session.verdict();
+            if (verdict != null) cards.add(CoachCards.verdict(verdict, "Your last move"));
+            else if (myTurn) cards.add(CoachCards.note("Play your move; Stockfish will grade it.\nStuck? Tap ♞ Hint."));
+            if (theirs != null) cards.add(CoachCards.opponent(theirs));
+        } else if (!shown.detail().isEmpty()) {
+            cards.add(CoachCards.note(shown.detail()));
+        }
+        foldLabel.setVisibility(cards.isEmpty() ? View.GONE : View.VISIBLE);
+        foldLabel.setText(expanded ? "▾" : "▸");
+        showCards(expanded ? cards : List.of());
+        ArrowGuard.Shown drawn = null;
+        if (ready && !(fullDisplay && arrowSuppressed)) {
             ensureArrow();
-            if (arrow != null) arrow.update(observedBoard, analysis.tip(), observedWhiteBottom);
+            BoardVision.Observation board = observedBoard;
+            if (arrow != null && board != null) {
+                arrow.update(board, analysis.tip(), observedWhiteBottom);
+                drawn = new ArrowGuard.Shown(board.left(), board.top(), board.size(), analysis.tip().move(), observedWhiteBottom);
+            }
         } else if (arrow != null) arrow.update(null, null, true);
+        if (!java.util.Objects.equals(drawn, arrowShown)) {
+            arrowShown = drawn;
+            arrowChangedAt = SystemClock.elapsedRealtime();
+        }
         updateAutoButton();
     }
 
@@ -626,6 +707,32 @@ public final class TipService extends Service {
         showCurrentTip();
     }
 
+    /** The player says the detected colour is wrong: read the board again with the other side down. */
+    private void swapSide() {
+        if (auto.enabled()) pauseAuto("Colour changed · tap Auto to play on");
+        swapSideRequested = true;
+        sideChipKey = "";
+        showCurrentTip();
+    }
+
+    /** Shows the side chip once a board has been seen lately, so a wrong side can be fixed even while it blocks reading. */
+    private void updateSideChip(long now) {
+        if (sideChip == null || tracker == null) return;
+        boolean seen = boardSeenAt >= 0 && now - boardSeenAt < 3000 && capturedVisible && !wholeScreenDetected;
+        boolean white = swapSideRequested != tracker.whiteBottom();
+        boolean manual = swapSideRequested || "manual".equals(tracker.sideSource);
+        String key = seen ? (white ? "w" : "b") + (manual ? "!" : "") : "";
+        if (key.equals(sideChipKey)) return;
+        sideChipKey = key;
+        sideChip.setVisibility(seen ? View.VISIBLE : View.GONE);
+        if (!seen) return;
+        sideChip.setText((white ? "♔ White" : "♚ Black") + "  ⇄");
+        android.graphics.drawable.GradientDrawable pill = Ui.background(0xff131f24, 99, this);
+        pill.setStroke(Ui.dp(this, 1), manual ? Ui.BLUE : Ui.LINE);
+        sideChip.setBackground(pill);
+        sideChip.setContentDescription((white ? "White" : "Black") + ". Tap to swap sides.");
+    }
+
     private void pauseAuto(String message) {
         if (!auto.enabled()) return;
         auto.pause(message);
@@ -647,17 +754,13 @@ public final class TipService extends Service {
     }
 
     private void styleAutoButton() {
-        autoButton.setText(autoButtonActive ? "■" : "▶︎");
-        autoButton.setContentDescription(autoButtonActive ? "Stop Auto-play" : "Start Auto-play");
-        if (autoButtonActive) Ui.setFlatRound(autoButton, Ui.BLUE, 0, Ui.TEXT);
-        else Ui.setFlatRound(autoButton, Ui.BG, Ui.LINE, Ui.BLUE);
+        autoButton.setLabel(autoButtonActive ? "■" : "▶︎", autoButtonActive ? "Stop" : "Auto");
+        autoButton.setOn(autoButtonActive);
     }
 
-    /** The Tip button always keeps its PROBE rim; see {@link #updateProbe()}. */
+    /** The Hint button always keeps its PROBE rim; see {@link #updateProbe()}. */
     private void styleToggle(boolean on) {
-        toggle.setStateDescription(on ? "On" : "Off");
-        if (on) Ui.setFlatRound(toggle, Ui.GREEN, Ui.PROBE, Ui.TEXT);
-        else Ui.setFlatRound(toggle, Ui.BG, Ui.PROBE, Ui.GREEN);
+        toggle.setOn(on);
     }
 
     private static boolean hasVisiblePixels(Image image) {
@@ -692,68 +795,91 @@ public final class TipService extends Service {
     }
 
     /**
-     * The "chess dock": a translucent pill holding two round buttons (♞ Tip, ▶ Auto-play) and a
-     * two-line status. Tapping the status expands the full explanation.
+     * The dock, as in extension/src/dock.js: four labelled buttons (Hint, Auto, Learn, Review), a
+     * status line with a coloured dot, and a card below it that tapping the status folds.
      */
     private void showPanel() {
+        int width = Math.min(Ui.dp(this, 296), windows.getMaximumWindowMetrics().getBounds().width() - Ui.dp(this, 16));
         panel = Ui.column(this);
-        panel.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 8));
-        android.graphics.drawable.GradientDrawable glass = Ui.background((Ui.BG & 0xffffff) | 0xd0000000, 26, this);
-        glass.setStroke(Ui.dp(this, 1), 0x2effffff);
+        int pad = Ui.dp(this, 10);
+        panel.setPadding(pad, pad, pad, pad);
+        android.graphics.drawable.GradientDrawable glass = Ui.background(0xf0131f24, 18, this);
+        glass.setStroke(Ui.dp(this, 1), 0x24ffffff);
         panel.setBackground(glass);
+
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        panel.addView(bar);
-        cardBody = Ui.column(this);
-        cardBody.setPadding(Ui.dp(this, 4), Ui.dp(this, 10), Ui.dp(this, 2), Ui.dp(this, 2));
-        cardBody.setVisibility(View.GONE);
-        panel.addView(cardBody, new LinearLayout.LayoutParams(-1, -2));
-        reviewSheet = new ReviewSheet(this, windows);
-
-        toggle = dockButton("♞", 22);
-        toggle.setContentDescription("Tip");
-        styleToggle(false);
-        bar.addView(toggle, dockParams(0));
-        autoButton = dockButton("▶︎", 15);
-        styleAutoButton();
-        autoButton.setOnClickListener(view -> toggleAuto());
-        bar.addView(autoButton, dockParams(6));
-        learnButton = dockButton("🎓", 17);
-        learnButton.setContentDescription("Learn");
-        styleLearnButton();
-        learnButton.setOnClickListener(view -> setLearn(!learnOn));
-        bar.addView(learnButton, dockParams(6));
-        reviewButton = dockButton("📊", 17);
-        reviewButton.setContentDescription("Game review");
-        Ui.setFlatRound(reviewButton, Ui.BG, Ui.LINE, Ui.TEXT);
-        reviewButton.setOnClickListener(view -> toggleReview());
-        bar.addView(reviewButton, dockParams(6));
-
-        LinearLayout status = Ui.column(this);
-        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(Ui.dp(this, 128), -2);
-        statusParams.leftMargin = Ui.dp(this, 10);
-        bar.addView(status, statusParams);
-        frameLabel = Ui.text(this, "● Waiting for screen", 13, Ui.TEXT, true);
-        reasonLabel = Ui.text(this, "", 12, Ui.MUTED, false);
-        for (TextView label : new TextView[]{frameLabel, reasonLabel}) {
-            label.setIncludeFontPadding(false);
-            label.setLineSpacing(Ui.dp(this, 2), 1f);
-            label.setShadowLayer(4, 0, 1, 0x99000000);
-            label.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            label.setOnClickListener(view -> { expanded = !expanded; panelStatus.reset(); showCurrentTip(); });
+        panel.addView(bar, new LinearLayout.LayoutParams(-1, Ui.dp(this, 50)));
+        toggle = new DockButton(this, "♞", "Hint", Ui.GREEN, Ui.PROBE);
+        autoButton = new DockButton(this, "▶︎", "Auto", Ui.BLUE, Ui.LINE);
+        learnButton = new DockButton(this, "🎓", "Learn", Ui.PURPLE, Ui.LINE);
+        reviewButton = new DockButton(this, "📊", "Review", Ui.YELLOW, Ui.LINE);
+        DockButton[] buttons = {toggle, autoButton, learnButton, reviewButton};
+        for (int i = 0; i < buttons.length; i++) {
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -1, 1);
+            if (i > 0) params.leftMargin = Ui.dp(this, 6);
+            bar.addView(buttons[i], params);
         }
-        frameLabel.setSingleLine(true);
-        status.addView(frameLabel);
-        LinearLayout.LayoutParams reasonParams = new LinearLayout.LayoutParams(-1, -2);
-        reasonParams.topMargin = Ui.dp(this, 3);
-        status.addView(reasonLabel, reasonParams);
+        styleToggle(false);
+        styleAutoButton();
+        styleLearnButton();
+        autoButton.setOnClickListener(view -> toggleAuto());
+        learnButton.setOnClickListener(view -> setLearn(!learnOn));
+        reviewButton.setOnClickListener(view -> toggleReview());
 
-        panelParams = new WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+        LinearLayout status = new LinearLayout(this);
+        status.setGravity(Gravity.CENTER_VERTICAL);
+        status.setPadding(Ui.dp(this, 2), Ui.dp(this, 2), Ui.dp(this, 2), Ui.dp(this, 2));
+        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(-1, -2);
+        statusParams.topMargin = Ui.dp(this, 8);
+        panel.addView(status, statusParams);
+        dotView = new View(this);
+        android.graphics.drawable.GradientDrawable dot = new android.graphics.drawable.GradientDrawable();
+        dot.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        dot.setColor(Ui.SUBTLE);
+        dotView.setBackground(dot);
+        status.addView(dotView, new LinearLayout.LayoutParams(Ui.dp(this, 9), Ui.dp(this, 9)));
+        sideChip = Ui.text(this, "", 12, Ui.TEXT, true);
+        sideChip.setSingleLine(true);
+        sideChip.setIncludeFontPadding(false);
+        sideChip.setPadding(Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 8), Ui.dp(this, 4));
+        sideChip.setVisibility(View.GONE);
+        sideChip.setOnClickListener(view -> swapSide());
+        LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(-2, -2);
+        chipParams.leftMargin = Ui.dp(this, 7);
+        status.addView(sideChip, chipParams);
+        frameLabel = Ui.text(this, "Waiting for the first screen", 13, Ui.TEXT, true);
+        frameLabel.setSingleLine(true);
+        frameLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        frameLabel.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(0, -2, 1);
+        labelParams.leftMargin = Ui.dp(this, 7);
+        status.addView(frameLabel, labelParams);
+        foldLabel = Ui.text(this, "▾", 12, Ui.MUTED, true);
+        foldLabel.setVisibility(View.GONE);
+        LinearLayout.LayoutParams foldParams = new LinearLayout.LayoutParams(-2, -2);
+        foldParams.leftMargin = Ui.dp(this, 7);
+        status.addView(foldLabel, foldParams);
+        status.setOnClickListener(view -> { expanded = !expanded; panelStatus.reset(); showCurrentTip(); });
+
+        cardScroll = new CappedScroll(this);
+        cardScroll.setVisibility(View.GONE);
+        cardScroll.setBackground(Ui.background(0x0dffffff, 12, this));
+        cardScroll.setClipToOutline(true);
+        cardScroll.setVerticalScrollBarEnabled(false);
+        cardBody = Ui.column(this);
+        cardBody.setPadding(pad, pad, pad, pad);
+        cardScroll.addView(cardBody, new android.widget.FrameLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(-1, -2);
+        scrollParams.topMargin = Ui.dp(this, 8);
+        panel.addView(cardScroll, scrollParams);
+        reviewSheet = new ReviewSheet(this, windows, this::dockRect);
+
+        panelParams = new WindowManager.LayoutParams(width, WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | Ui.hiddenFromCapture(), PixelFormat.TRANSLUCENT);
         panelParams.gravity = Gravity.TOP | Gravity.LEFT;
-        panelParams.x = Math.max(0, windows.getMaximumWindowMetrics().getBounds().width() - Ui.dp(this, 340));
+        panelParams.x = Math.max(0, windows.getMaximumWindowMetrics().getBounds().width() - width - Ui.dp(this, 8));
         panelParams.y = Ui.dp(this, 12);
         windows.addView(panel, panelParams);
         toggle.setOnClickListener(view -> setTip(!tipOn));
@@ -762,13 +888,37 @@ public final class TipService extends Service {
             return true;
         });
         DragListener drag = new DragListener();
-        for (View surface : new View[]{panel, bar, status, toggle, autoButton, learnButton, reviewButton, frameLabel, reasonLabel, cardBody}) {
-            surface.setClickable(true);
-            surface.setOnTouchListener(drag);
-        }
+        // Drag from anywhere but the card, which scrolls; a short press stays a tap.
+        panel.setClickable(true);
+        for (View surface : new View[]{panel, status, toggle, autoButton, learnButton, reviewButton}) surface.setOnTouchListener(drag);
         panel.addOnLayoutChangeListener((view, a, b, c, d, e, f, g, h) -> { keepPanelOnScreen(); updateProbe(); });
         panel.post(this::updateProbe);
         Log.i(TAG, "OVERLAY_VISIBLE");
+    }
+
+    /** Where the dock is on screen, for the review card to open next to it. */
+    private Rect dockRect() {
+        if (panel == null || !panel.isAttachedToWindow()) return null;
+        int[] at = new int[2];
+        panel.getLocationOnScreen(at);
+        return new Rect(at[0], at[1], at[0] + panel.getWidth(), at[1] + panel.getHeight());
+    }
+
+    /** A scroll view with an adjustable maximum height. */
+    private static final class CappedScroll extends android.widget.ScrollView {
+        private int maxHeight = Integer.MAX_VALUE;
+
+        CappedScroll(android.content.Context context) { super(context); }
+
+        void setMaxHeight(int value) {
+            if (value == maxHeight) return;
+            maxHeight = value;
+            requestLayout();
+        }
+
+        @Override protected void onMeasure(int widthSpec, int heightSpec) {
+            super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(maxHeight, MeasureSpec.AT_MOST));
+        }
     }
 
     /** The dock's width follows its content; never let it slide past the screen edge. */
@@ -778,27 +928,6 @@ public final class TipService extends Service {
         if (panelParams.x <= limit) return;
         panelParams.x = Math.max(0, limit);
         windows.updateViewLayout(panel, panelParams);
-    }
-
-    /** A flat, round 40dp button. */
-    private Button dockButton(String glyph, int size) {
-        Button button = Ui.button(this, glyph, false);
-        button.setAllCaps(false);
-        button.setTextSize(size);
-        button.setGravity(Gravity.CENTER);
-        button.setIncludeFontPadding(false);
-        button.setMinWidth(0);
-        button.setMinimumWidth(0);
-        button.setMinHeight(0);
-        button.setMinimumHeight(0);
-        button.setPadding(0, 0, 0, 0);
-        return button;
-    }
-
-    private LinearLayout.LayoutParams dockParams(int leftMargin) {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40));
-        params.leftMargin = Ui.dp(this, leftMargin);
-        return params;
     }
 
     private final class DragListener implements android.view.View.OnTouchListener {
@@ -847,45 +976,43 @@ public final class TipService extends Service {
         }
     }
 
-    /** The second dock line in Learn mode: the grade of the last move, or what to do now. */
-    private String learnDetail() {
-        String pending = session.pendingSan();
-        if (pending != null) return "Grading " + pending + "…";
-        Coach.Entry verdict = session.verdict();
-        if (verdict != null) return CoachCards.verdictLine(verdict);
-        if (myTurn) return "Play your move; Stockfish will grade it.\nStuck? Tap ♞ for a hint.";
-        Coach.Entry theirs = session.opponentVerdict();
-        return theirs == null ? "" : "Opponent: " + CoachCards.verdictLine(theirs);
-    }
-
-    /** The cards for the expanded dock: Hint's move, or Learn's grades (the opponent's below). */
-    private List<CoachCards.Card> cards(LearnSession.Analysis ready) {
-        List<CoachCards.Card> cards = new java.util.ArrayList<>();
-        if (ready != null) cards.add(CoachCards.tip(ready.fen(), ready.tip(), ready.result()));
-        if (learnOn && !auto.enabled()) {
-            Coach.Entry verdict = session.verdict(), theirs = session.opponentVerdict();
-            if (ready == null && verdict != null) cards.add(CoachCards.verdict(verdict, "Your last move"));
-            if (theirs != null) cards.add(CoachCards.opponent(theirs));
+    /** Rebuilds the dock's card only when what it shows changed, and keeps it off the board. */
+    private void showCards(List<CoachCards.Card> cards) {
+        fitCard();
+        StringBuilder key = new StringBuilder();
+        for (CoachCards.Card card : cards) {
+            key.append(card.caption()).append('|').append(card.badge()).append('|').append(card.title()).append('|')
+                    .append(card.note()).append('|').append(card.diagram()).append('|');
+            for (String[] row : card.rows()) key.append(String.join("=", row)).append(';');
+            key.append('\n');
         }
-        return cards;
+        String value = key.toString();
+        if (value.equals(cardKey)) return;
+        cardKey = value;
+        if (cards.isEmpty()) { cardBody.removeAllViews(); cardScroll.setVisibility(View.GONE); return; }
+        CardViews.show(cardBody, cards, 236);
+        cardScroll.setVisibility(View.VISIBLE);
+        cardScroll.scrollTo(0, 0);
     }
 
-    /** Rebuilds the dock's card only when what it shows changed. */
-    private void showCards(List<CoachCards.Card> cards, LearnSession.Analysis ready) {
-        Object key = cards.isEmpty() ? null : List.of(ready == null ? "" : ready.fen(), String.valueOf(session.verdict()),
-                String.valueOf(session.opponentVerdict()), learnOn, cards.size());
-        if (java.util.Objects.equals(key, cardKey)) return;
-        cardKey = key;
-        if (cards.isEmpty()) { cardBody.removeAllViews(); cardBody.setVisibility(View.GONE); return; }
-        CardViews.show(cardBody, cards, 200);
-        cardBody.setVisibility(View.VISIBLE);
+    /**
+     * On a phone the card would soon reach the chessboard; it scrolls instead, ending above the
+     * board (or above the bottom of the screen when the dock sits below the board).
+     */
+    private void fitCard() {
+        if (panel == null || cardScroll == null || !panel.isAttachedToWindow()) return;
+        int[] at = new int[2];
+        panel.getLocationOnScreen(at);
+        int top = at[1] + cardScroll.getTop();
+        int screen = windows.getMaximumWindowMetrics().getBounds().height();
+        BoardVision.Observation board = observedBoard;
+        int bottom = board != null && board.top() > top ? board.top() - Ui.dp(this, 8) : screen - Ui.dp(this, 56);
+        cardScroll.setMaxHeight(Math.max(Ui.dp(this, 96), bottom - top - Ui.dp(this, 10)));
     }
 
     private void styleLearnButton() {
         if (learnButton == null) return;
-        learnButton.setStateDescription(learnOn ? "On" : "Off");
-        if (learnOn) Ui.setFlatRound(learnButton, Ui.PURPLE, 0, Ui.TEXT);
-        else Ui.setFlatRound(learnButton, Ui.BG, Ui.LINE, Ui.PURPLE);
+        learnButton.setOn(learnOn);
     }
 
     /** 📊: this game's review so far, or the last finished game's before a move is graded here. */

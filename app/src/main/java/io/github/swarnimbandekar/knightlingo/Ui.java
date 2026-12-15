@@ -37,6 +37,16 @@ final class Ui {
     static final int RED = Color.parseColor("#ff4b4b");
     /** Learn mode, as in the extension's dock. */
     static final int PURPLE = Color.parseColor("#ce82ff");
+
+    /**
+     * Window flag for our overlays on Android 13, where screen sharing always records the whole
+     * display: a secure window shows black in the capture, so the dock's mini boards are never
+     * mistaken for the game. Android 14+ shares only Duolingo, so nothing is needed there.
+     */
+    static int hiddenFromCapture() {
+        return android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+                ? android.view.WindowManager.LayoutParams.FLAG_SECURE : 0;
+    }
     static final int CAPTURE = YELLOW;
     /**
      * Rim of the overlay Tip button. TipService looks for this exact colour in captured frames to

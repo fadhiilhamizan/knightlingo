@@ -41,6 +41,10 @@ button:focus-visible { outline: 2px solid #1cb0f6; outline-offset: 2px; }
 .status { display: flex; align-items: center; gap: 7px; margin-top: 10px; padding: 0 2px; cursor: pointer; }
 .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
 .label { flex: 1; min-width: 0; }
+.side { flex: none; padding: 2px 8px; border-radius: 99px; border: 1px solid #37464f; background: #131f24; color: #fff; font-size: 12px; }
+.side .swap { color: #93a5ad; margin-left: 4px; }
+.side.manual { border-color: #1cb0f6; }
+.side[hidden] { display: none; }
 .fold, .capture { color: #93a5ad; font-size: 12px; flex: none; }
 .capture { all: unset; cursor: pointer; font-size: 15px; padding: 0 2px; }
 .capture[hidden] { display: none; }
@@ -68,7 +72,7 @@ button:focus-visible { outline: 2px solid #1cb0f6; outline-offset: 2px; }
 .body > .debugrows:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 `;
 
-export function createDock({ onTip, onAuto, onLearn, onReview, onExpand, onCapture, onDebugOff }) {
+export function createDock({ onTip, onAuto, onLearn, onReview, onExpand, onSwapSide, onCapture, onDebugOff }) {
   const host = document.createElement('chess-tip-dock');
   const root = host.attachShadow({ mode: 'closed' });
   const button = (name, icon, text, title, pressed = true) => ['button', { class: name, title, 'aria-pressed': pressed ? 'false' : null },
@@ -82,7 +86,9 @@ export function createDock({ onTip, onAuto, onLearn, onReview, onExpand, onCaptu
         button('learn', '🎓\uFE0E', 'Learn', 'Guess first: your moves are graded against Stockfish'),
         button('review', '📊\uFE0E', 'Review', 'Review of this game', false)],
       ['div', { class: 'status', role: 'status', title: 'Tap to fold or unfold the details' },
-        ['span', { class: 'dot' }], ['span', { class: 'label' }, 'Open a chess match'],
+        ['span', { class: 'dot' }],
+        ['button', { class: 'side', hidden: true, title: 'Your colour. Wrong? Click to swap sides.' }],
+        ['span', { class: 'label' }, 'Open a chess match'],
         ['button', { class: 'debug', hidden: true, title: 'Debug mode saves captures to Downloads. Click to turn it off (Alt+Shift+D toggles).' }, 'DEBUG ✕'],
         ['button', { class: 'capture', hidden: true, title: 'Debug: save a capture (Alt+Shift+S)' }, '📷\uFE0E'],
         ['span', { class: 'fold' }, '▾']],
@@ -91,7 +97,7 @@ export function createDock({ onTip, onAuto, onLearn, onReview, onExpand, onCaptu
   document.documentElement.appendChild(host);
   const $ = (selector) => root.querySelector(selector);
   const dock = $('.dock'), tip = $('.tip'), auto = $('.auto'), learn = $('.learn'), review = $('.review');
-  const debugChip = $('.debug');
+  const debugChip = $('.debug'), side = $('.side');
   const capture = $('.capture'), status = $('.status'), dot = $('.dot'), label = $('.label'), fold = $('.fold'), body = $('.body');
 
   let wanted = true;
@@ -153,6 +159,7 @@ export function createDock({ onTip, onAuto, onLearn, onReview, onExpand, onCaptu
   review.addEventListener('click', guard(onReview));
   capture.addEventListener('click', guard(onCapture));
   debugChip.addEventListener('click', guard(onDebugOff));
+  side.addEventListener('click', guard(onSwapSide));
   status.addEventListener('click', guard(onExpand));
 
   function setWanted(value) {
@@ -181,8 +188,16 @@ export function createDock({ onTip, onAuto, onLearn, onReview, onExpand, onCaptu
      * {caption?, badge?: {text, tone}, title?, note?, board?: {fen, whiteBottom, size, arrows}, legend?: [[name, color]], rows?: [[key, value]],
      * extras?: [{caption, badge, title, note}] (smaller blocks below, e.g. the opponent's last move)}.
      */
-    update({ label: text, tone, card, expanded, tipOn, autoOn, learnOn }) {
+    update({ label: text, tone, side: chip, card, expanded, tipOn, autoOn, learnOn }) {
       dot.style.background = TONES[tone] || TONES.subtle;
+      side.hidden = !chip;
+      const chipKey = chip ? chip.text + (chip.manual ? '!' : '') : '';
+      if (side.dataset.key !== chipKey) {
+        side.dataset.key = chipKey;
+        if (chip) mount(side, [['span', chip.text], ['span', { class: 'swap' }, '⇄']]);
+        side.classList.toggle('manual', !!(chip && chip.manual));
+        side.title = chip && chip.manual ? 'Set by you. Click to swap sides again.' : 'Your colour, detected from the board. Wrong? Click to swap sides.';
+      }
       if (label.textContent !== text) label.textContent = text;
       toggle(tip, tipOn);
       toggle(auto, autoOn);

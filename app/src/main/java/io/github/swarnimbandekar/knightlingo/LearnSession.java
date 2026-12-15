@@ -24,7 +24,7 @@ final class LearnSession {
     record Finished(Coach.Summary mine, Coach.Summary opponent) {}
 
     /** Tracker events that mean a game was (re)started rather than continued. */
-    private static final Set<String> NEW_GAME_EVENTS = Set.of("start", "start+1", "midgame");
+    private static final Set<String> NEW_GAME_EVENTS = Set.of("start", "start+1", "midgame", "side-fixed", "manual");
     private static final int MAX_ANALYSES = 80;
 
     private final Map<String, Analysis> analyses = new LinkedHashMap<>(16, .75f, false) {

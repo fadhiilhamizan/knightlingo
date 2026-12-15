@@ -22,7 +22,8 @@ final class CardViews {
                 View rule = new View(context);
                 rule.setBackgroundColor(0x1affffff);
                 LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, Ui.dp(context, 1));
-                params.topMargin = params.bottomMargin = Ui.dp(context, 8);
+                params.topMargin = Ui.dp(context, 10);
+                params.bottomMargin = Ui.dp(context, 8);
                 parent.addView(rule, params);
             }
             first = false;
@@ -33,8 +34,8 @@ final class CardViews {
     static View view(Context context, CoachCards.Card card, int boardDp) {
         LinearLayout column = Ui.column(context);
         if (card.caption() != null) {
-            TextView caption = Ui.text(context, card.caption().toUpperCase(java.util.Locale.ROOT), 10, Ui.MUTED, true);
-            caption.setLetterSpacing(.08f);
+            TextView caption = Ui.text(context, card.caption().toUpperCase(java.util.Locale.ROOT), 11, Ui.MUTED, true);
+            caption.setLetterSpacing(.04f);
             column.addView(caption);
         }
         if (card.badge() != null || card.title() != null) {
@@ -49,29 +50,30 @@ final class CardViews {
                 if (card.badge() != null) params.leftMargin = Ui.dp(context, 8);
                 heading.addView(title, params);
             }
+            heading.setMinimumHeight(Ui.dp(context, 22));
             Ui.add(column, heading, card.caption() == null ? 0 : 4);
         }
         if (card.note() != null && !card.note().isEmpty()) {
-            Ui.add(column, Ui.text(context, card.note(), 13, 0xffdde6ea, false), 4);
+            boolean first = column.getChildCount() == 0;
+            Ui.add(column, Ui.text(context, card.note(), 12, 0xffc4d0d6, true), first ? 0 : 6);
         }
         if (card.diagram() != null) {
             MiniBoardView board = new MiniBoardView(context);
             board.show(card.diagram());
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(Ui.dp(context, boardDp), -2);
             params.topMargin = Ui.dp(context, 8);
-            params.gravity = Gravity.CENTER_HORIZONTAL;
             column.addView(board, params);
         }
         if (!card.legend().isEmpty()) {
             LinearLayout legend = new LinearLayout(context);
-            legend.setGravity(Gravity.CENTER);
+            legend.setGravity(Gravity.CENTER_VERTICAL);
             for (CoachCards.Legend item : card.legend()) {
                 View swatch = new View(context);
                 swatch.setBackground(Ui.background(MiniBoardView.color(item.tone()), 3, context));
                 LinearLayout.LayoutParams swatchParams = new LinearLayout.LayoutParams(Ui.dp(context, 14), Ui.dp(context, 4));
-                swatchParams.leftMargin = Ui.dp(context, legend.getChildCount() == 0 ? 0 : 14);
+                swatchParams.leftMargin = Ui.dp(context, legend.getChildCount() == 0 ? 0 : 12);
                 legend.addView(swatch, swatchParams);
-                TextView name = Ui.text(context, item.name(), 11, Ui.MUTED, false);
+                TextView name = Ui.text(context, item.name(), 11, 0xffc4d0d6, true);
                 LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(-2, -2);
                 nameParams.leftMargin = Ui.dp(context, 5);
                 legend.addView(name, nameParams);
@@ -80,10 +82,12 @@ final class CardViews {
         }
         for (String[] row : card.rows()) {
             LinearLayout line = new LinearLayout(context);
-            TextView key = Ui.text(context, row[0], 12, Ui.MUTED, false);
-            line.addView(key, new LinearLayout.LayoutParams(Ui.dp(context, 64), -2));
-            line.addView(Ui.text(context, row[1], 12, Ui.TEXT, false), new LinearLayout.LayoutParams(0, -2, 1));
-            Ui.add(column, line, 4);
+            TextView key = Ui.text(context, row[0], 12, Ui.MUTED, true);
+            LinearLayout.LayoutParams keyParams = new LinearLayout.LayoutParams(-2, -2);
+            keyParams.rightMargin = Ui.dp(context, 10);
+            line.addView(key, keyParams);
+            line.addView(Ui.text(context, row[1], 12, Ui.TEXT, true), new LinearLayout.LayoutParams(0, -2, 1));
+            Ui.add(column, line, row == card.rows().get(0) ? 6 : 3);
         }
         return column;
     }

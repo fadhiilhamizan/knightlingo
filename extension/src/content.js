@@ -80,6 +80,7 @@ const dock = createDock({
   onLearn: () => toggleLearn(),
   onReview: () => toggleReview(),
   onExpand: () => { expanded = !expanded; render(); },
+  onSwapSide: () => swapSide(),
   onCapture: () => debug.capture('manual'),
   onDebugOff: () => debug.setEnabled(false),
 });
@@ -119,7 +120,37 @@ const debug = createDebug({
   }),
 });
 
-function onChessPage() { return location.pathname.startsWith('/chess'); }
+// Matches against the computer and against friends live under /chess, but a level played against
+// Oscar runs inside the course path on another URL. There, trust the page only once a real board
+// is seen on it, and only while that board's canvas is still there.
+const scout = new BoardVision(pieces.buffer.slice(pieces.byteOffset, pieces.byteOffset + pieces.byteLength));
+const SCOUT_EVERY_MS = 1500;
+let boardPath = null;
+let scoutAt = 0;
+
+function onChessPage() {
+  if (location.pathname.startsWith('/chess')) return true;
+  const canvas = boardCanvas();
+  if (!canvas) { boardPath = null; return false; }
+  if (boardPath === location.pathname) return true;
+  const now = performance.now();
+  if (now < scoutAt) return false;
+  scoutAt = now + SCOUT_EVERY_MS;
+  if (!showsBoard(canvas)) return false;
+  boardPath = location.pathname;
+  console.info(TAG, 'BOARD_PAGE', boardPath);
+  return true;
+}
+
+function showsBoard(canvas) {
+  try {
+    const image = pixels.read(canvas);
+    const d = image.data, width = image.width;
+    return !!scout.read({ width, height: image.height, rgb: (x, y) => { const i = (y * width + x) * 4; return (d[i] << 16) | (d[i + 1] << 8) | d[i + 2]; } });
+  } catch {
+    return false;
+  }
+}
 
 /** True when a canvas currently holds (almost) no drawn pixels; probes the middle, where the board is. */
 function blankCanvas(canvas) {
@@ -206,7 +237,25 @@ function readBoard() {
 
 // ---- Learning mode ---------------------------------------------------------------------------
 
-const NEW_GAME_EVENTS = new Set(['start', 'start+1', 'midgame']);
+const NEW_GAME_EVENTS = new Set(['start', 'start+1', 'midgame', 'side-fixed', 'manual']);
+
+/**
+ * The player says the detected colour is wrong: the board now on screen is read again with the
+ * other side at the bottom. Moves graded so far were graded for the wrong side, so the game's
+ * review starts over.
+ */
+function swapSide() {
+  if (!alive()) return;
+  const whiteBottom = !tracker.whiteBottom;
+  console.info(TAG, 'SIDE_SET_BY_PLAYER', whiteBottom ? 'White' : 'Black');
+  if (auto.enabled()) auto.pause('Colour changed · tap Auto to play on');
+  tracker.setSide(whiteBottom, lastObservation);
+  observedFen = null;
+  board = null;
+  reliable = false;
+  startGame();
+  tick();
+}
 
 /** Called once per newly confirmed position: queues the moves just played for grading (the opponent's too). */
 function onNewPosition(previous, fen) {
@@ -440,13 +489,16 @@ function render() {
   const hinted = tipOn;
   const ready = hinted && reliable && fresh && myTurn && !!analysis && !!analysis.tip && !!board;
   const view = withDebug(viewFor(now, analysis, ready), now);
-  dock.update({ ...view, expanded, tipOn: hinted, autoOn: auto.enabled(), learnOn });
+  // The colour chip shows once a board is seen, so a wrong side can be fixed even while it blocks reading.
+  const sideChip = lastObservation && onChessPage()
+    ? { text: tracker.whiteBottom ? '♔ White' : '♚ Black', manual: tracker.sideSource === 'manual' } : null;
+  dock.update({ ...view, side: sideChip, expanded, tipOn: hinted, autoOn: auto.enabled(), learnOn });
   arrow.update(ready ? { board, tip: analysis.tip } : null);
 }
 
 /** What the dock shows: a status line with a coloured dot, and an optional card below it. */
 function viewFor(now, analysis, ready) {
-  const side = board ? (board.whiteBottom ? '♔ White · ' : '♚ Black · ') : '';
+  const side = '';
   const unclear = unreadableSince >= 0 && now - unreadableSince > 4000 && issue
     ? (issue.startsWith('cell=') ? 'Some squares are unclear.' : issue) : '';
   const note = (text, tone = 'subtle') => ({ note: text, tone });
