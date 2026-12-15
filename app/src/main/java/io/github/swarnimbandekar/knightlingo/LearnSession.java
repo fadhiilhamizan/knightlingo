@@ -69,15 +69,17 @@ final class LearnSession {
     // ---- Learning mode -------------------------------------------------------------------------
 
     /**
-     * Called once per newly confirmed position. A new game resets the grades; in Learn mode the
-     * moves just played (the opponent's too) are queued for grading. Auto-play moves are not graded.
+     * Called once per newly confirmed position. A new game resets the grades; the moves just played
+     * (the opponent's too) are queued for grading. Every game is graded, Learn or not, so 📊 Review
+     * always has the game; Learn only shows each grade as it comes. Auto-play moves are Stockfish's
+     * own, so they are not graded.
      */
-    synchronized void onPosition(String previous, String fen, String trackerEvent, boolean whiteBottom, boolean learnOn, boolean autoOn) {
+    synchronized void onPosition(String previous, String fen, String trackerEvent, boolean whiteBottom, boolean autoOn) {
         this.whiteBottom = whiteBottom;
         boolean newGame = previous == null || NEW_GAME_EVENTS.contains(trackerEvent);
         if (newGame) startGame();
         if (finished(fen)) gameOver = true;
-        if (newGame || !learnOn || autoOn) return;
+        if (newGame || autoOn) return;
         List<Coach.Step> moves = Coach.findMoves(previous, fen);
         if (moves == null) return;
         char mine = whiteBottom ? 'w' : 'b';
@@ -177,6 +179,9 @@ final class LearnSession {
     }
 
     /** True when {@link #reviewNow()} shows the previous game. */
+    /** Whether this game has graded moves of the player's, for 📊 Review. */
+    synchronized boolean hasReview() { return !review.isEmpty(); }
+
     synchronized boolean showsPreviousGame() { return review.isEmpty() && previousGame != null; }
 
     synchronized Coach.Entry verdict() { return verdict; }

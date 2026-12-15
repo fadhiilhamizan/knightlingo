@@ -439,7 +439,7 @@ public final class TipService extends Service {
             observedTerminal = tracker.terminal();
             getSharedPreferences("game", MODE_PRIVATE).edit().putString("fen", fen).putBoolean("whiteBottom", observedWhiteBottom).apply();
             Log.i(TAG, "BOARD_CONFIRMED " + tracker.sideName() + " " + fen + " event=" + tracker.lastEvent);
-            session.onPosition(previous, fen, tracker.lastEvent, observedWhiteBottom, learnOn, autoPlaying);
+            session.onPosition(previous, fen, tracker.lastEvent, observedWhiteBottom, autoPlaying);
             checkReview();
         }
         coachStatus = observedTerminal ? "Game over" : myTurn ? "Your turn" : "Opponent’s turn";
@@ -567,7 +567,7 @@ public final class TipService extends Service {
                 : auto.waitingForMove() || ready || learning || auto.enabled() ? ""
                 : lastError != null ? lastError : !auto.note().isEmpty() ? auto.note()
                 : !reliable ? (coachDetail.isEmpty() ? "Keep the whole board visible on screen." : coachDetail.replace('\n', ' ')) + boardHint(now)
-                : observedTerminal ? (learnOn ? "Tap 📊 Review to see how you did." : "")
+                : observedTerminal ? (session.hasReview() ? "Tap 📊 Review to see how you did." : "")
                 : !tipOn && myTurn ? "Tap ♞ Hint for the best move, or 🎓 Learn to practise guessing it." : "";
         PanelStatus.Text shown = panelStatus.update(now, new PanelStatus.Text(label, detail), waiting || !reliable || !fresh);
         int dot = wholeScreenDetected || lastError != null ? Ui.RED : ready ? Ui.GREEN

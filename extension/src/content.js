@@ -284,11 +284,15 @@ function swapSide() {
   tick();
 }
 
-/** Called once per newly confirmed position: queues the moves just played for grading (the opponent's too). */
+/**
+ * Called once per newly confirmed position: queues the moves just played for grading (the
+ * opponent's too). Every game is graded, Learn or not, so 📊 Review always has the game; Learn only
+ * shows each grade as it comes. Moves Auto-play makes are Stockfish's own, so they are not graded.
+ */
 function onNewPosition(previous, fen) {
   if (!previous || NEW_GAME_EVENTS.has(tracker.lastEvent)) startGame();
   if (terminal) gameOver = true;
-  if (!previous || NEW_GAME_EVENTS.has(tracker.lastEvent) || !learnOn || auto.enabled()) { finishIfReady(); return; }
+  if (!previous || NEW_GAME_EVENTS.has(tracker.lastEvent) || auto.enabled()) { finishIfReady(); return; }
   const moves = findMoves(previous, fen);
   if (!moves) return;
   const mine = tracker.whiteBottom ? 'w' : 'b';
@@ -560,7 +564,7 @@ function viewFor(now, analysis, ready) {
   }
   if (gameOver || terminal) {
     return { label: 'Game over', tone: 'green',
-      card: learnOn && review.moves.length ? note('Tap 📊 Review to see how you did.') : null };
+      card: review.moves.length ? note('Tap 📊 Review to see how you did.') : null };
   }
   if (learnOn && verdict && verdict.pending) {
     return { label: `Grading ${verdict.san}…`, tone: 'purple', card: note('Comparing your move with Stockfish.') };

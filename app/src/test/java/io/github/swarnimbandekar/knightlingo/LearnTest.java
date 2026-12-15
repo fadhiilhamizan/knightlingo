@@ -137,12 +137,12 @@ public class LearnTest {
     @Test public void learnModeGradesThePlayersMoveAndTheOpponentsReply() {
         LearnSession session = new LearnSession();
         String start = START;
-        session.onPosition(null, start, "start", true, true, false);
+        session.onPosition(null, start, "start", true, false);
         String afterE4 = after(start, "e4");
-        session.onPosition(start, afterE4, "successor", true, true, false);
+        session.onPosition(start, afterE4, "successor", true, false);
         assertEquals("e4", session.pendingSan());
         String afterE5 = after(afterE4, "e5");
-        session.onPosition(afterE4, afterE5, "successor", true, true, false);
+        session.onPosition(afterE4, afterE5, "successor", true, false);
         // Every position scores +0.3 for the side to move, so each move drops about 0.11 in winning chances.
         analyzeAll(session, afterE5, 30, "g1f3");
         assertNull(session.pendingSan());
@@ -160,33 +160,36 @@ public class LearnTest {
 
     @Test public void theCurrentPositionIsAnalyzedBeforeGradingJobs() {
         LearnSession session = new LearnSession();
-        session.onPosition(null, START, "start", true, true, false);
+        session.onPosition(null, START, "start", true, false);
         String afterE4 = after(START, "e4"), afterE5 = after(afterE4, "e5");
-        session.onPosition(START, afterE4, "successor", true, true, false);
-        session.onPosition(afterE4, afterE5, "successor", true, true, false);
+        session.onPosition(START, afterE4, "successor", true, false);
+        session.onPosition(afterE4, afterE5, "successor", true, false);
         assertEquals(afterE5, session.wanted(afterE5, true, true, false, true));
         assertEquals("the grading jobs come next", START, session.wanted(afterE5, true, true, false, false));
     }
 
-    @Test public void movesAreNotGradedWithLearnOffOrDuringAutoPlay() {
+    @Test public void movesAreGradedWithLearnOffButNotDuringAutoPlay() {
         LearnSession session = new LearnSession();
-        session.onPosition(null, START, "start", true, true, false);
+        session.onPosition(null, START, "start", true, false);
         String afterE4 = after(START, "e4");
-        session.onPosition(START, afterE4, "successor", true, false, false);
-        assertNull(session.wanted(afterE4, true, false, false, false));
-        session.onPosition(afterE4, after(afterE4, "e5"), "successor", true, true, true);
-        assertNull(session.wanted(afterE4, true, false, false, false));
+        // Learn is off: the move is still queued, so 📊 Review has the whole game.
+        session.onPosition(START, afterE4, "successor", true, false);
+        assertEquals(START, session.wanted(afterE4, true, false, false, false));
+        LearnSession auto = new LearnSession();
+        auto.onPosition(null, START, "start", true, false);
+        auto.onPosition(START, afterE4, "successor", true, true);
+        assertNull(auto.wanted(afterE4, true, false, false, false));
     }
 
     @Test public void theFinishedGamesReviewIsKeptButNotShownWhenTheNextGameStarts() {
         LearnSession session = new LearnSession();
-        session.onPosition(null, START, "start", true, true, false);
+        session.onPosition(null, START, "start", true, false);
         String afterE4 = after(START, "e4");
-        session.onPosition(START, afterE4, "successor", true, true, false);
+        session.onPosition(START, afterE4, "successor", true, false);
         analyzeAll(session, afterE4, 20, "e2e4");
         assertEquals(1, session.reviewNow().mine().total());
         // The end of that game was missed; a new one starts.
-        session.onPosition(afterE4, START, "start", false, true, false);
+        session.onPosition(afterE4, START, "start", false, false);
         assertNull("no pop-up for the old game", session.reviewDue(false));
         assertTrue(session.showsPreviousGame());
         assertEquals(1, session.reviewNow().mine().total());
@@ -196,9 +199,9 @@ public class LearnTest {
     @Test public void theReviewPopsUpOnceWhenTheGameEnds() {
         LearnSession session = new LearnSession();
         String fen = after(START, "f3", "e5", "g4");
-        session.onPosition(null, fen, "midgame", false, true, false);
+        session.onPosition(null, fen, "midgame", false, false);
         String mated = after(fen, "Qh4#");
-        session.onPosition(fen, mated, "successor", false, true, false);
+        session.onPosition(fen, mated, "successor", false, false);
         assertNull("not before the move is graded", session.reviewDue(false));
         analyzeAll(session, mated, 5000, "d8h4");
         assertTrue(session.gameOver());
