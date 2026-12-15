@@ -14,6 +14,10 @@ final class AutoPlay {
     private boolean boardUnavailable, finished;
     private int attempts;
     private String note = "";
+    /** Settings → Auto pause: how long a ready move waits before it is played. */
+    long delay;
+    private String readyFen;
+    private long readyAt;
 
     boolean enabled() { return stage != Stage.OFF; }
     String note() { return note; }
@@ -89,6 +93,9 @@ final class AutoPlay {
             return null;
         }
         // The tracker has already confirmed stable legal frames. Act as soon as analysis is ready.
+        // Act once analysis is ready and the player's chosen pause has passed.
+        if (!position.fen().equals(readyFen)) { readyFen = position.fen(); readyAt = now; }
+        if (now - readyAt < delay) return null;
         move = tip.move();
         return issue(position, now);
     }

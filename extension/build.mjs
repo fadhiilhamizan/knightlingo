@@ -48,7 +48,7 @@ for (const target of TARGETS) {
     bundle: true,
     format: 'iife',
     target: target.esbuild,
-    loader: { '.bin': 'binary' },
+    loader: { '.bin': 'binary', '.tsv': 'text' },
     legalComments: 'none',
   });
 

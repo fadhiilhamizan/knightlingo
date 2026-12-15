@@ -25,10 +25,15 @@ export function createArrow() {
       const x = (file) => board.left + ((board.whiteBottom ? file.charCodeAt(0) - 97 : 104 - file.charCodeAt(0)) + 0.5) * cell;
       const y = (rank) => board.top + ((board.whiteBottom ? 56 - rank.charCodeAt(0) : rank.charCodeAt(0) - 49) + 0.5) * cell;
       const sx = x(tip.move[0]), sy = y(tip.move[1]), ex = x(tip.move[2]), ey = y(tip.move[3]);
-      const key = [sx, sy, ex, ey, tip.capture].map((v) => (typeof v === 'number' ? v.toFixed(1) : v)).join();
+      const key = [sx, sy, ex, ey, tip.capture, !!tip.fromOnly].map((v) => (typeof v === 'number' ? v.toFixed(1) : v)).join();
       svg.style.display = '';
       if (key === drawn) return;
       drawn = key;
+      // A step-by-step hint's first step: only the piece to move is ringed.
+      if (tip.fromOnly) {
+        mount(svg, [['circle', { cx: sx, cy: sy, r: cell * 0.42, fill: '#58cc02', 'fill-opacity': 0.25, stroke: '#58cc02', 'stroke-width': cell * 0.08 }]]);
+        return;
+      }
       const length = Math.hypot(ex - sx, ey - sy);
       const ux = (ex - sx) / length, uy = (ey - sy) / length;
       const head = cell * 0.35, half = cell / 2 - cell * 0.025, radius = cell * 0.06;

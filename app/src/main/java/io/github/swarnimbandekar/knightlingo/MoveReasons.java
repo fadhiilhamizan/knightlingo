@@ -544,4 +544,57 @@ final class MoveReasons {
         }
         return problems.size() > 3 ? problems.subList(0, 3) : problems;
     }
+
+    // ---- What the board shows the player (Settings → Threats, Loose pieces) --------------------
+
+    /** A piece that can be won where it stands: its square, and its FEN letter. */
+    record Loose(String square, char piece) {}
+
+    /** Pieces of both sides that are attacked and not protected (or attacked by something worth less), file by file from a1. */
+    static List<Loose> looseSquares(String fen) {
+        Pos pos = new Pos(fen);
+        List<Loose> found = new ArrayList<>();
+        for (int at : ALL) if (loose(pos, at)) found.add(new Loose(square(at), pos.at[at]));
+        return found;
+    }
+
+    /** What the side not to move threatens: kind "mate" or "material", the move, and a sentence. */
+    record Threat(String kind, String uci, String text) {}
+
+    /** Same as threatOf in reasons.js: a mate in one first, then the capture that wins the most. */
+    static Threat threat(String fen) {
+        Board board;
+        try { board = board(fen); } catch (RuntimeException error) { return null; }
+        Board passed = passTurn(board);
+        if (passed == null) return null;
+        Pos pos = new Pos(fen);
+        boolean meWhite = board.getSideToMove() == com.github.bhlangonijr.chesslib.Side.WHITE;
+        String passedFen = passed.getFen();
+        List<Move> moves = new ArrayList<>(passed.legalMoves());
+        moves.sort(java.util.Comparator.comparing(MoveReasons::uci));
+        for (Move move : moves) {
+            passed.doMove(move);
+            boolean mate = passed.isMated();
+            passed.undoMove();
+            if (mate) return new Threat("mate", uci(move), "Threat of checkmate: " + describe(passedFen, uci(move)) + ".");
+        }
+        Move best = null;
+        int bestGain = 0;
+        boolean bestDefended = false;
+        for (Move move : moves) {
+            String uci = uci(move);
+            int from = index(uci.substring(0, 2)), to = index(uci.substring(2, 4));
+            char captured = pos.at[to];
+            if (captured == '.') continue;
+            boolean defended = !attackers(pos, to, meWhite).isEmpty();
+            int gain = defended ? value(captured) - value(pos.at[from]) : value(captured);
+            if (gain < 1) continue;
+            if (best == null || gain > bestGain || (gain == bestGain && value(captured) > value(pos.at[index(uci(best).substring(2, 4))]))) {
+                best = move; bestGain = gain; bestDefended = defended;
+            }
+        }
+        if (best == null) return null;
+        return new Threat("material", uci(best), "Threat: " + describe(passedFen, uci(best))
+                + (bestDefended ? ", winning material" : ", which is unprotected") + ".");
+    }
 }

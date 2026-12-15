@@ -14,12 +14,44 @@ final class CoachCards {
     static final String PLAYED = "red", BETTER = "green";
 
     record Arrow(String from, String to, String tone) {}
-    record Diagram(String fen, boolean whiteBottom, List<Arrow> arrows) {}
+    /** A board; {@code selected} is tinted; when {@code clickable} each square tap is the action "square:e4". */
+    record Diagram(String fen, boolean whiteBottom, List<Arrow> arrows, String selected, boolean clickable) {
+        Diagram(String fen, boolean whiteBottom, List<Arrow> arrows) { this(fen, whiteBottom, arrows, null, false); }
+    }
     record Legend(String name, String tone) {}
 
-    /** One block of the card. Any field may be null (rows and legend may be empty). */
+    /** A choice of a setting row; {@code on} marks the chosen one. */
+    record Option(String value, String label, boolean on) {}
+    /** A row of choices, e.g. a setting: the card's listener gets {@code key} and the value tapped. */
+    record Control(String key, String label, String help, List<Option> choices) {}
+    /** A button under the card; the card's listener gets its {@code id}. */
+    record Action(String id, String label, boolean primary) {}
+
+    /**
+     * One block of the card. Any field may be null (rows, legend, controls and actions may be
+     * empty). Controls and actions are tappable; the rest is text and pictures.
+     */
     record Card(String caption, String badge, String badgeTone, String title, String note,
-                Diagram diagram, List<Legend> legend, List<String[]> rows) {}
+                Diagram diagram, List<Legend> legend, List<String[]> rows, List<Control> controls, List<Action> actions, Fold fold) {
+        Card(String caption, String badge, String badgeTone, String title, String note,
+             Diagram diagram, List<Legend> legend, List<String[]> rows) {
+            this(caption, badge, badgeTone, title, note, diagram, legend, rows, List.of(), List.of(), null);
+        }
+        Card(String caption, String badge, String badgeTone, String title, String note,
+             Diagram diagram, List<Legend> legend, List<String[]> rows, List<Control> controls, List<Action> actions) {
+            this(caption, badge, badgeTone, title, note, diagram, legend, rows, controls, actions, null);
+        }
+
+        /** This block with a title row that folds it ({@code id} names its kind); only the title when folded. */
+        Card foldable(String id, boolean folded) {
+            Fold fold = new Fold(id, folded);
+            return folded ? new Card(caption, badge, badgeTone, title, null, null, List.of(), List.of(), List.of(), List.of(), fold)
+                    : new Card(caption, badge, badgeTone, title, note, diagram, legend, rows, controls, actions, fold);
+        }
+    }
+
+    /** A block whose title row folds it; the listener gets the action "fold:" + id. */
+    record Fold(String id, boolean folded) {}
 
     private static final String[] GLYPHS = {"Pawn", "♟", "Knight", "♞", "Bishop", "♝", "Rook", "♜", "Queen", "♛", "King", "♚", "Castle", "♚"};
 
@@ -104,14 +136,17 @@ final class CoachCards {
     }
 
     /** The card for Hint: the best move in words, why, and the line Stockfish expects. */
-    static Card tip(String fen, MoveTip.Tip tip, StockfishEngine.Result result) {
+    static Card tip(String fen, MoveTip.Tip tip, StockfishEngine.Result result) { return tip(fen, tip, result, ""); }
+
+    /** As above, with {@code before} (e.g. the opponent's threat) put ahead of the reasons. */
+    static Card tip(String fen, MoveTip.Tip tip, StockfishEngine.Result result, String before) {
         List<String[]> rows = new ArrayList<>();
         if (result != null && result.score() != null) rows.add(new String[]{"Eval", Coach.formatScore(result.score())});
         String line = result == null ? "" : Coach.lineOf(fen, result.variation(), 4);
         if (!line.isEmpty()) rows.add(new String[]{"Line", line});
         String why = tip.feature();
         if (tip.reasons() != null && !tip.reasons().isEmpty()) why = "• " + String.join("\n• ", tip.reasons());
-        return new Card("Best move · follow the arrow", null, null, moveLine(fen, tip.move()), "Why:\n" + why, null, List.of(), rows);
+        return new Card("Best move · follow the arrow", null, null, moveLine(fen, tip.move()), before + "Why:\n" + why, null, List.of(), rows);
     }
 
     /** A plain card holding one note. */

@@ -1,0 +1,81 @@
+# Opening names for the dock (Knightlingo). One line per named position: name, the moves that reach it (SAN, from the start), and its main idea.
+# Shared by the Android app (assets) and the extension (bundled by build.mjs). A position reached in another move order gets the same name.
+King's Pawn Opening	e4	White takes the centre and opens lines for the queen and the light-squared bishop.
+Queen's Pawn Opening	d4	White takes the centre with a pawn the queen already protects.
+English Opening	c4	White controls d5 from the side and often fianchettoes the bishop on g2.
+Réti Opening	Nf3	White develops first and decides later how to fight for the centre.
+Bird's Opening	f4	White grabs e5 and plays on the kingside; the king is a little more exposed.
+Larsen's Opening	b3	White fianchettoes the bishop to b2 to aim at the long diagonal.
+Polish Opening	b4	An offbeat flank opening that gains space on the queenside.
+Grob Opening	g4	An offbeat flank opening; it weakens White's kingside.
+King's Pawn Game	e4 e5	Both sides fight for the centre; quick development and castling matter most.
+Wayward Queen Attack	e4 e5 Qh5	White's queen eyes f7 and e5 early. Black defends with ...Nc6 and ...g6 and gains time by attacking the queen.
+Scholar's Mate Attack	e4 e5 Bc4 Nc6 Qh5	White threatens Qxf7, mate. Black must defend f7, for example with ...g6 or ...Qe7.
+Italian Game	e4 e5 Nf3 Nc6 Bc4	White aims the bishop at f7, the weakest square near Black's king, and prepares to castle.
+Giuoco Piano	e4 e5 Nf3 Nc6 Bc4 Bc5	Both bishops aim at the weak f-pawns; a calm game where c3 and d4 fight for the centre.
+Evans Gambit	e4 e5 Nf3 Nc6 Bc4 Bc5 b4	White gives a pawn to gain time for c3 and d4 and a fast attack.
+Two Knights Defence	e4 e5 Nf3 Nc6 Bc4 Nf6	Black counter-attacks e4 instead of guarding f7; Ng5 hitting f7 is White's sharpest try.
+Fried Liver Attack	e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5 exd5 Nxd5 Nxf7	White sacrifices the knight on f7 to drag Black's king into the open.
+Ruy Lopez	e4 e5 Nf3 Nc6 Bb5	White pressures the knight that defends e5, building slow pressure on the centre.
+Ruy Lopez, Morphy Defence	e4 e5 Nf3 Nc6 Bb5 a6	Black asks the bishop at once; it usually retreats to a4 and keeps the pin in reserve.
+Ruy Lopez, Berlin Defence	e4 e5 Nf3 Nc6 Bb5 Nf6	Black counter-attacks e4; a very solid defence, often leading to an early queen trade.
+Scotch Game	e4 e5 Nf3 Nc6 d4	White opens the centre at once with d4.
+Four Knights Game	e4 e5 Nf3 Nc6 Nc3 Nf6	Both sides develop the knights first; symmetrical and solid.
+Ponziani Opening	e4 e5 Nf3 Nc6 c3	White prepares d4 with a pawn, aiming for a big centre.
+Petrov's Defence	e4 e5 Nf3 Nf6	Black counter-attacks e4 instead of defending e5; solid and symmetrical.
+Philidor Defence	e4 e5 Nf3 d6	Black guards e5 with a pawn; solid but a little passive.
+Latvian Gambit	e4 e5 Nf3 f5	A risky counter-gambit; Black's king side is weakened.
+Elephant Gambit	e4 e5 Nf3 d5	Black strikes back in the centre at once, giving a pawn.
+King's Gambit	e4 e5 f4	White gives the f-pawn to deflect e5 and open the f-file for an attack.
+Vienna Game	e4 e5 Nc3	White develops the queen's knight first and may play f4 later.
+Bishop's Opening	e4 e5 Bc4	White aims the bishop at f7 before committing the knight.
+Centre Game	e4 e5 d4 exd4 Qxd4	White recaptures with the queen early; Black gains time with ...Nc6.
+Danish Gambit	e4 e5 d4 exd4 c3	White gives pawns for fast development and open lines.
+Sicilian Defence	e4 c5	Black fights for d4 from the side and plays for an unbalanced game.
+Closed Sicilian	e4 c5 Nc3	White avoids the open centre and often attacks on the kingside.
+Alapin Sicilian	e4 c5 c3	White prepares d4 to build a full pawn centre.
+Smith-Morra Gambit	e4 c5 d4 cxd4 c3	White gives a pawn for quick development and open files.
+Open Sicilian	e4 c5 Nf3 d6 d4	White opens the centre; Black gets the half-open c-file in return.
+Sicilian, Najdorf	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6	A flexible, sharp system: ...a6 keeps pieces off b5 and prepares ...e5 or ...b5.
+Sicilian, Dragon	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 g6	Black's bishop on g7 aims down the long diagonal; often opposite-side castling races.
+Sicilian, Accelerated Dragon	e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 g6	Black fianchettoes early and keeps ...d5 in one move.
+Sicilian, Sveshnikov	e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 Nf6 Nc3 e5	Black takes space with ...e5, accepting a hole on d5 for active play.
+French Defence	e4 e6	Black prepares ...d5 to challenge the centre; solid, though the c8 bishop is hemmed in.
+French, Advance Variation	e4 e6 d4 d5 e5	White gains space; Black attacks the d4 pawn with ...c5 and ...Nc6.
+French, Exchange Variation	e4 e6 d4 d5 exd5	The centre opens and the position becomes symmetrical and calm.
+French, Winawer	e4 e6 d4 d5 Nc3 Bb4	Black pins the knight and pressures e4; very sharp.
+French, Tarrasch	e4 e6 d4 d5 Nd2	White avoids the pin and keeps the c-pawn free.
+Caro-Kann Defence	e4 c6	Black prepares ...d5 while keeping the light-squared bishop free; very solid.
+Caro-Kann, Advance Variation	e4 c6 d4 d5 e5	White gains space; Black develops the bishop to f5 and strikes with ...c5.
+Caro-Kann, Classical	e4 c6 d4 d5 Nc3 dxe4 Nxe4 Bf5	Black develops the bishop with tempo on the knight; solid and sound.
+Scandinavian Defence	e4 d5	Black challenges e4 at once; the queen often recaptures and must avoid being chased.
+Alekhine's Defence	e4 Nf6	Black invites White's pawns forward, then attacks them.
+Pirc Defence	e4 d6 d4 Nf6 Nc3 g6	Black lets White build a centre and attacks it later from the flanks.
+Modern Defence	e4 g6	Black fianchettoes first and strikes at the centre later.
+Owen's Defence	e4 b6	Black fianchettoes the queen's bishop to hit e4.
+Nimzowitsch Defence	e4 Nc6	An offbeat defence that pressures d4 with pieces.
+Queen's Gambit	d4 d5 c4	White offers the c-pawn to pull Black's d-pawn from the centre.
+Queen's Gambit Declined	d4 d5 c4 e6	Black keeps the strong d5 point; solid, the c8 bishop needs care.
+Queen's Gambit Accepted	d4 d5 c4 dxc4	Black takes the pawn; White wins it back and takes the centre.
+Slav Defence	d4 d5 c4 c6	Black defends d5 with the c-pawn and keeps the light-squared bishop free.
+Semi-Slav Defence	d4 d5 c4 c6 Nf3 Nf6 Nc3 e6	A solid but rich defence; Black may take on c4 and play ...b5.
+London System	d4 d5 Bf4	White puts the bishop on f4 early, then e3, Nf3 and c3: a sturdy setup.
+London System	d4 Nf6 Bf4	White puts the bishop on f4 early, then e3, Nf3 and c3: a sturdy setup.
+Jobava London	d4 d5 Nc3 Nf6 Bf4	An aggressive London with the knight on c3, ready for Nb5.
+Colle System	d4 d5 Nf3 Nf6 e3	White builds quietly and aims for the e4 break.
+Trompowsky Attack	d4 Nf6 Bg5	White pins or trades the knight early to unbalance the game.
+Indian Defence	d4 Nf6	Black controls e4 with a piece before committing the pawns.
+King's Indian Defence	d4 Nf6 c4 g6 Nc3 Bg7	Black lets White take the centre, then hits back with ...e5 or ...c5 and attacks on the kingside.
+Grünfeld Defence	d4 Nf6 c4 g6 Nc3 d5	Black strikes the centre at once and pressures it with the bishop on g7.
+Nimzo-Indian Defence	d4 Nf6 c4 e6 Nc3 Bb4	Black pins the knight to fight for e4; often gives White doubled pawns.
+Queen's Indian Defence	d4 Nf6 c4 e6 Nf3 b6	Black fights for e4 with the bishop on b7; solid.
+Bogo-Indian Defence	d4 Nf6 c4 e6 Nf3 Bb4	Black checks with the bishop to trade it or disturb White's development.
+Catalan Opening	d4 Nf6 c4 e6 g3	White fianchettoes the bishop to press on the long diagonal and d5.
+Benoni Defence	d4 Nf6 c4 c5	Black challenges d4 and plays for active piece play on the queenside.
+Benko Gambit	d4 Nf6 c4 c5 d5 b5	Black gives a pawn for long pressure on the a- and b-files.
+Budapest Gambit	d4 Nf6 c4 e5	Black gives a pawn for quick piece activity.
+Dutch Defence	d4 f5	Black controls e4 with the f-pawn and plays for the kingside.
+Englund Gambit	d4 e5	A risky gambit; White should keep the extra pawn and develop.
+King's Indian Attack	Nf3 d5 g3	White sets up a King's Indian with an extra move: Bg2, castles, d3 and e4.
+English, Symmetrical	c4 c5	Both sides control d4 and d5 from the side.
+English, Reversed Sicilian	c4 e5	Black takes the centre; White plays a Sicilian with an extra move.

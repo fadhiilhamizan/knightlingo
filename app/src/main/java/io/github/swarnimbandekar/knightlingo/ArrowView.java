@@ -14,16 +14,23 @@ final class ArrowView extends View {
     private String move;
     private boolean whiteBottom;
     private boolean capture;
+    /** A step-by-step hint's first step: only the piece to move is ringed. */
+    private boolean fromOnly;
     private final Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private BoardVision.Observation labelBoard;
     private boolean labelWhiteBottom;
+    /** Settings → Loose pieces: dots in screen coordinates; empty when off. */
+    private java.util.List<BoardLabels.Dot> dots = java.util.List.of();
 
     ArrowView(Context context) {
         super(context);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
 
-    void update(BoardVision.Observation board, MoveTip.Tip tip, boolean whiteBottom) {
+    void update(BoardVision.Observation board, MoveTip.Tip tip, boolean whiteBottom) { update(board, tip, whiteBottom, false); }
+
+    void update(BoardVision.Observation board, MoveTip.Tip tip, boolean whiteBottom, boolean fromOnly) {
+        this.fromOnly = fromOnly;
         this.board = board;
         this.move = tip == null ? null : tip.move();
         this.capture = tip != null && tip.capture();
@@ -41,8 +48,24 @@ final class ArrowView extends View {
         invalidate();
     }
 
+    /** Shows the loose-piece dots (screen coordinates), or none with an empty list. */
+    void dots(java.util.List<BoardLabels.Dot> dots) {
+        if (dots.equals(this.dots)) return;
+        this.dots = dots;
+        invalidate();
+    }
+
     @Override protected void onDraw(Canvas canvas) {
         getLocationOnScreen(location);
+        for (BoardLabels.Dot dot : dots) {
+            labelPaint.setStyle(Paint.Style.FILL);
+            labelPaint.setColor(dot.mine() ? Ui.RED : Ui.YELLOW);
+            canvas.drawCircle(dot.x() - location[0], dot.y() - location[1], dot.radius(), labelPaint);
+            labelPaint.setStyle(Paint.Style.STROKE);
+            labelPaint.setStrokeWidth(dot.radius() * .3f);
+            labelPaint.setColor(0x99000000);
+            canvas.drawCircle(dot.x() - location[0], dot.y() - location[1], dot.radius(), labelPaint);
+        }
         if (labelBoard != null) {
             labelPaint.setTypeface(Ui.weight(800));
             labelPaint.setTextAlign(Paint.Align.LEFT);
@@ -63,6 +86,17 @@ final class ArrowView extends View {
         float startY = y(move.charAt(1), cell) - location[1];
         float endX = x(move.charAt(2), cell) - location[0];
         float endY = y(move.charAt(3), cell) - location[1];
+        if (fromOnly) {
+            paint.setColor(Ui.GREEN);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setAlpha(64);
+            canvas.drawCircle(startX, startY, cell * .42f, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(cell * .08f);
+            paint.setAlpha(220);
+            canvas.drawCircle(startX, startY, cell * .42f, paint);
+            return;
+        }
         float length = (float) Math.hypot(endX - startX, endY - startY);
         if (length < 1) return;
         float ux = (endX - startX) / length;

@@ -1,0 +1,49 @@
+// The player's settings, shown in the dock behind ⚙ and kept in chrome.storage.local. Every value
+// is checked against its choices, so a stored value from an older version can never break the dock.
+// app/.../Settings.java has the same keys, choices and defaults.
+
+/** key → {label, help, choices: [[value, label]], fallback}. The order is the order on screen. */
+export const SETTINGS = {
+  hintLevel: { label: 'Hint', help: 'Step by step: first which piece, then where, then the whole move.',
+    choices: [['full', 'Whole move'], ['steps', 'Step by step']], fallback: 'full' },
+  engineMs: { label: 'Thinking time', help: 'Longer is stronger but slower.',
+    choices: [[500, '0.5 s'], [1000, '1 s'], [2000, '2 s'], [3000, '3 s']], fallback: 1000 },
+  optionLines: { label: 'Their options', help: 'How many of the opponent’s moves Hint lists while they think.',
+    choices: [[0, 'Off'], [3, '3'], [5, '5']], fallback: 5 },
+  threats: { label: 'Threats', help: 'Say what the opponent threatens on your turn.',
+    choices: [[true, 'On'], [false, 'Off']], fallback: true },
+  unprotected: { label: 'Loose pieces', help: 'Mark pieces on the board that are attacked and not protected.',
+    choices: [[false, 'Off'], [true, 'On']], fallback: false },
+  autoDelayMs: { label: 'Auto pause', help: 'Wait before Auto-play moves.',
+    choices: [[0, 'None'], [1000, '1 s'], [2000, '2 s'], [4000, '4 s']], fallback: 0 },
+  historySize: { label: 'History', help: 'How many earlier cards ‹ › keeps.',
+    choices: [[5, '5'], [10, '10'], [20, '20']], fallback: 10 },
+  textSize: { label: 'Text size', help: '',
+    choices: [[90, 'Small'], [100, 'Normal'], [115, 'Large'], [130, 'Larger']], fallback: 100 },
+};
+
+export const DEFAULTS = Object.fromEntries(Object.entries(SETTINGS).map(([key, setting]) => [key, setting.fallback]));
+
+/** Stored values, each replaced by its default unless it is one of its choices. */
+export function normalize(stored = {}) {
+  const settings = {};
+  for (const [key, setting] of Object.entries(SETTINGS)) {
+    const value = stored[key];
+    settings[key] = setting.choices.some(([choice]) => choice === value) ? value : setting.fallback;
+  }
+  return settings;
+}
+
+/** The dock card for the settings: one row of choices per setting. */
+export function settingsCard(settings, puzzleCount = 0) {
+  return {
+    caption: 'Settings',
+    controls: Object.entries(SETTINGS).map(([key, setting]) => ({
+      key, label: setting.label, help: setting.help,
+      choices: setting.choices.map(([value, label]) => ({ value: JSON.stringify(value), label, on: settings[key] === value })),
+    })),
+    actions: [
+      ...(puzzleCount ? [{ id: 'practise', label: `🧩 Practise your mistakes (${puzzleCount})` }] : []),
+      { id: 'tour', label: 'Show the tour again' }, { id: 'close-settings', label: 'Done', primary: true }],
+  };
+}

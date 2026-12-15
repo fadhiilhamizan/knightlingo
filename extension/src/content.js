@@ -13,9 +13,25 @@ import { createPixelReader, transparentFraction, uniformImage } from './pixels.j
 import { Chess } from 'chess.js';
 import { Review, findMoves, grade, negate, terminalScore, sanOf, lineOf, verdictCard, opponentBlock, formatScore, moveWords } from './coach.js';
 import { createReviewCard } from './review.js';
+import { GameRecord } from './gamerecord.js';
+import { puzzleFrom, addPuzzles, practiceOrder, isAnswer, puzzleCard } from './puzzles.js';
+import { emptyStats, addGame, statsSummary } from './stats.js';
 import { claimTab } from './instance.js';
 import { BoardSource, cropAround } from './boardsource.js';
-import { reasonsFor, problemsWith } from './reasons.js';
+import { reasonsFor, problemsWith, threatOf, looseSquares } from './reasons.js';
+import { createMarkers, markerDots } from './markers.js';
+import { opponentOptions, optionsCard, OPTION_LINES } from './options.js';
+import { InfoHistory } from './history.js';
+import { findPromotionChoices } from './promotion.js';
+import { TOUR, tourCard } from './tour.js';
+import openingList from '../../app/src/main/assets/openings.tsv';
+import { parseOpenings, openingAt, openingCard } from './openings.js';
+
+const OPENINGS = parseOpenings(openingList);
+/** The opening block is shown until this move number; after it the game has left the opening. */
+const OPENING_UNTIL_MOVE = 15;
+import { normalize, settingsCard } from './settings.js';
+import { hintStep, LAST_STEP } from './hint.js';
 
 const TAG = '[ChessTip]';
 const STALE_MS = 1500;
@@ -38,6 +54,19 @@ if (readback.error || readback.changedPixels) console.warn(TAG, 'CANVAS_READBACK
 let tipOn = false;
 /** Board coordinates (a–h, 1–8) are off until the player turns them on; the choice is kept. */
 let coordsOn = false;
+/** The player's settings (⚙ in the dock); see settings.js. */
+let settings = normalize();
+let settingsOpen = false;
+/** The first-run tour: the step shown, or -1 when it is not showing. */
+let tourStep = -1;
+/** Blocks the player folded to their title, by kind: tip, mine, options, theirs. */
+let folded = {};
+/** Step-by-step hints: how far the hint for the current position has been revealed. */
+let hintState = { fen: null, step: 1 };
+/** The opponent's option shown on the options card's board, for the position it was picked in. */
+let optionPick = { fen: null, index: 0 };
+/** The last named opening seen this game (it keeps its name after the moves leave the list). */
+let gameOpening = null;
 let reliable = false;
 let myTurn = false;
 let terminal = false;
@@ -59,12 +88,23 @@ let engineRetryAt = 0;
 // Learning mode: the player's moves are graded against Stockfish and summed up after the game.
 let learnOn = false;
 let review = new Review();
+/** Earlier dock cards, for ‹ › in the dock; a new game starts it afresh. */
+const infoHistory = new InfoHistory();
 let jobs = []; // moves waiting for their two analyses: {before, after, san, uci, moveLabel, terminal}
 let verdict = null; // the latest graded move, or {pending, san} while it is being graded
 let opponentReview = new Review();
 let opponentVerdict = null; // the opponent's latest graded move
 /** The last finished game's reviews, for 📊 Review until the new game has graded moves. */
 let previousGame = null;
+/** Every move of this game seen on the board, with the engine's scores: the review's replay and PGN. */
+let record = new GameRecord();
+/** Positions where the player went wrong, to solve again; and the stats across games. Both stored. */
+let puzzles = [];
+let stats = emptyStats();
+/** True once this game is counted in the stats. */
+let gameCounted = false;
+/** The puzzle being practised: {list, index, selected, tries, result}, or null. */
+let practice = null;
 let gameOver = false;
 let reviewShown = false;
 let lastError = null;
@@ -78,6 +118,8 @@ let unreadableSince = -1;
 let issue = '';
 let expanded = true;
 let promotionFen = null;
+/** Auto-play's promotion: the piece wanted, where the pawn landed, when it was asked, and whether it was picked. */
+let promotion = null;
 let timer = 0;
 let lastObservation = null;
 let frameTransparent = 0;
@@ -94,15 +136,142 @@ const dock = createDock({
   onReview: () => toggleReview(),
   onExpand: () => { expanded = !expanded; render(); },
   onSwapSide: () => swapSide(),
+  onHistory: (step) => {
+    if (step === 'back') infoHistory.back();
+    else if (step === 'forward') infoHistory.forward();
+    else infoHistory.live();
+    if (!expanded) expanded = true;
+    render();
+  },
   onCoords: () => { coordsOn = !coordsOn; chrome.storage.local.set({ coordsOn }).catch(() => {}); render(); },
+  onSettings: () => { settingsOpen = !settingsOpen; expanded = true; render(); },
+  onSetting: (key, value) => {
+    if (key === 'pick-option') { optionPick = { fen: observedFen, index: Number(value) || 0 }; render(); return; }
+    settings = normalize({ ...settings, [key]: value });
+    chrome.storage.local.set({ settings }).catch(() => {});
+    applySettings();
+    render();
+  },
+  onAction: (id) => {
+    const action = ACTIONS[id] || (id.startsWith('fold:') ? () => toggleFold(id.slice(5))
+      : id.startsWith('square:') ? () => onPuzzleSquare(id.slice(7)) : null);
+    if (action) { action(); render(); }
+  },
   onCapture: () => debug.capture('manual'),
   onDebugOff: () => debug.setEnabled(false),
 });
 const arrow = createArrow();
 const coordinates = createCoordinates();
-const reviewCard = createReviewCard({ anchor: () => dock.rect() });
+const markers = createMarkers();
+const reviewCard = createReviewCard({
+  anchor: () => dock.rect(),
+  extras: () => ({ stats: statsSummary(stats), puzzles: puzzles.length }),
+  onPractise: () => { startPractice(); render(); },
+});
 chrome.storage.local.get('learnOn').then((stored) => { learnOn = stored.learnOn === true; render(); }).catch(() => {});
 chrome.storage.local.get('coordsOn').then((stored) => { coordsOn = stored.coordsOn === true; render(); }).catch(() => {});
+chrome.storage.local.get(['settings', 'tourDone', 'folded', 'puzzles', 'stats']).then((stored) => {
+  settings = normalize(stored.settings);
+  if (Array.isArray(stored.puzzles)) puzzles = stored.puzzles;
+  if (stored.stats && typeof stored.stats === 'object') stats = { ...emptyStats(), ...stored.stats };
+  folded = stored.folded && typeof stored.folded === 'object' ? stored.folded : {};
+  if (!stored.tourDone) tourStep = 0;
+  applySettings();
+  render();
+}).catch(() => {});
+
+/** Opens the puzzles from the player's mistakes in the dock. */
+function startPractice() {
+  if (!puzzles.length) return;
+  settingsOpen = false;
+  reviewCard.hide();
+  expanded = true;
+  practice = { list: practiceOrder(puzzles), index: 0, selected: null, tries: 0, result: null };
+}
+
+/** A click on the puzzle board: pick a piece of the side to move, then the square it goes to. */
+function onPuzzleSquare(square) {
+  if (!practice || practice.result === 'right' || practice.result === 'shown') return;
+  const puzzle = practice.list[practice.index];
+  const board = new Chess(puzzle.fen);
+  const piece = board.get(square);
+  if (piece && piece.color === board.turn()) { practice.selected = square; return; }
+  if (!practice.selected) return;
+  const move = board.moves({ square: practice.selected, verbose: true }).find((m) => m.to === square);
+  if (!move) { practice.selected = null; return; }
+  const uci = move.from + move.to + (move.promotion ? 'q' : '');
+  practice.selected = null;
+  if (isAnswer(puzzle, uci)) {
+    practice.result = 'right';
+    puzzles = puzzles.map((p) => (p.fen === puzzle.fen ? { ...p, solved: (p.solved || 0) + 1 } : p));
+    chrome.storage.local.set({ puzzles }).catch(() => {});
+  } else {
+    practice.tries += 1;
+    practice.result = 'wrong';
+  }
+}
+
+/** Counts a game in the stats, once, when it has graded moves of the player's. */
+function countGame() {
+  if (gameCounted || !review.moves.length) return;
+  gameCounted = true;
+  stats = addGame(stats, review.summary(), gameOpening ? gameOpening.name : null);
+  chrome.storage.local.set({ stats }).catch(() => {});
+}
+
+/** Folds a kind of block to its title, or unfolds it; remembered. */
+function toggleFold(kind) {
+  folded = { ...folded, [kind]: !folded[kind] };
+  chrome.storage.local.set({ folded }).catch(() => {});
+}
+
+/** A block as shown: its title row, which folds it, and the rest unless folded. */
+function foldable(kind, card) {
+  const isFolded = !!folded[kind];
+  const head = { caption: card.caption, badge: card.badge, title: card.title, fold: { id: kind, folded: isFolded } };
+  return isFolded ? head : { ...card, fold: head.fold };
+}
+
+// Keyboard shortcuts: Alt+Shift with a letter (by key position, so any keyboard layout works).
+// Alt+Shift+D and S belong to debug mode (debug.js).
+const SHORTCUTS = {
+  KeyH: () => setTip(!tipOn), KeyA: () => toggleAuto(), KeyL: () => toggleLearn(), KeyR: () => toggleReview(),
+  KeyC: () => { coordsOn = !coordsOn; chrome.storage.local.set({ coordsOn }).catch(() => {}); },
+  KeyG: () => { settingsOpen = !settingsOpen; expanded = true; },
+  ArrowLeft: () => { infoHistory.back(); expanded = true; }, ArrowRight: () => { infoHistory.forward(); expanded = true; },
+};
+function onShortcut(event) {
+  if (!event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey || !alive()) return;
+  const target = event.target;
+  if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName || ''))) return;
+  const action = SHORTCUTS[event.code];
+  if (!action) return;
+  event.preventDefault();
+  event.stopPropagation();
+  action();
+  render();
+}
+window.addEventListener('keydown', onShortcut, true);
+
+/** Puts settings that live in other objects into effect. */
+function applySettings() {
+  infoHistory.setLimit(settings.historySize);
+  auto.delay = settings.autoDelayMs;
+}
+
+/** What the buttons inside dock cards do, by their action id. */
+const ACTIONS = {
+  'close-settings': () => { settingsOpen = false; },
+  tour: () => { settingsOpen = false; tourStep = 0; expanded = true; },
+  practise: () => startPractice(),
+  'puzzle-show': () => { if (practice) practice.result = 'shown'; },
+  'puzzle-next': () => { if (practice) Object.assign(practice, { index: practice.index + 1, selected: null, tries: 0, result: null }); },
+  'puzzle-close': () => { practice = null; },
+  'tour-next': () => { tourStep = Math.min(TOUR.length - 1, tourStep + 1); },
+  'tour-back': () => { tourStep = Math.max(0, tourStep - 1); },
+  'tour-done': () => { tourStep = -1; chrome.storage.local.set({ tourDone: true }).catch(() => {}); },
+  'hint-more': () => { if (hintState.fen === observedFen) hintState.step = Math.min(LAST_STEP, hintState.step + 1); },
+};
 const debug = createDebug({
   boardCanvas: () => boardCanvas(),
   read: (canvas) => pixels.read(canvas),
@@ -290,10 +459,13 @@ function swapSide() {
  * shows each grade as it comes. Moves Auto-play makes are Stockfish's own, so they are not graded.
  */
 function onNewPosition(previous, fen) {
-  if (!previous || NEW_GAME_EVENTS.has(tracker.lastEvent)) startGame();
+  const newGame = !previous || NEW_GAME_EVENTS.has(tracker.lastEvent);
+  if (newGame) startGame();
   if (terminal) gameOver = true;
-  if (!previous || NEW_GAME_EVENTS.has(tracker.lastEvent) || auto.enabled()) { finishIfReady(); return; }
-  const moves = findMoves(previous, fen);
+  const moves = newGame ? null : findMoves(previous, fen);
+  record.observe(newGame ? null : previous, fen, moves);
+  if (new Chess(fen).isCheckmate()) record.setScore(fen, { mate: -1 }); // the side to move is mated
+  if (newGame || auto.enabled()) { finishIfReady(); return; }
   if (!moves) return;
   const mine = tracker.whiteBottom ? 'w' : 'b';
   for (const move of moves) {
@@ -312,8 +484,15 @@ function onNewPosition(previous, fen) {
  * game starts (when the old game's end was missed) only got in the way.
  */
 function startGame() {
-  if (review.moves.length) previousGame = { mine: review.summary(), opponent: opponentReview.summary() };
+  countGame();
+  gameCounted = false;
+  if (review.moves.length) {
+    previousGame = { mine: review.summary(), opponent: opponentReview.summary(), game: record.snapshot(), graded: gradedMoves() };
+  }
+  record = new GameRecord();
   reviewCard.hide();
+  infoHistory.clear();
+  gameOpening = null;
   review = new Review();
   opponentReview = new Review();
   jobs = [];
@@ -351,15 +530,24 @@ function gradeJobs() {
     }
     if (job.opponent) { opponentReview.add(entry); opponentVerdict = entry; }
     else { review.add(entry); verdict = entry; }
+    const puzzle = puzzleFrom(entry);
+    if (puzzle) {
+      puzzles = addPuzzles(puzzles, [puzzle]);
+      chrome.storage.local.set({ puzzles }).catch(() => {});
+    }
     console.info(TAG, job.opponent ? 'GRADED_OPPONENT' : 'GRADED', job.san, graded.kind, 'best=' + entry.bestSan, 'drop=' + graded.drop.toFixed(3));
   }
   finishIfReady();
 }
 
+/** Both sides' graded moves, for the review's replay. */
+function gradedMoves() { return [...review.moves, ...opponentReview.moves]; }
+
 function finishIfReady() {
   if ((gameOver || auto.waitingForNextGame()) && !jobs.length && review.moves.length && !reviewShown) {
     reviewShown = true;
-    reviewCard.show(review.summary(), true, opponentReview.summary());
+    countGame();
+    reviewCard.show(review.summary(), true, opponentReview.summary(), 'Game review', record, gradedMoves());
   }
 }
 
@@ -373,8 +561,9 @@ function toggleLearn() {
 
 function toggleReview() {
   if (reviewCard.visible()) reviewCard.hide();
-  else if (!review.moves.length && previousGame) reviewCard.show(previousGame.mine, true, previousGame.opponent, 'Previous game');
-  else reviewCard.show(review.summary(), gameOver, opponentReview.summary());
+  else if (!review.moves.length && previousGame) {
+    reviewCard.show(previousGame.mine, true, previousGame.opponent, 'Previous game', previousGame.game, previousGame.graded);
+  } else reviewCard.show(review.summary(), gameOver, opponentReview.summary(), 'Game review', record, gradedMoves());
 }
 
 /** Debug mode only: logs state changes and saves a capture when the board stays unconfirmed. */
@@ -399,28 +588,61 @@ function diagnose(observation, now) {
   debug.watch(reason);
 }
 
-/** The next position the engine should look at: the player's current turn first, then grading. */
+/** Hint is on and the opponent is to move: their options (a MultiPV search) are wanted. */
+function wantsOptions() {
+  if (!tipOn || !settings.optionLines || !reliable || myTurn || terminal || !observedFen) return false;
+  const analysis = analyses.get(observedFen);
+  return !analysis || !analysis.result.lines;
+}
+
+/**
+ * The next search the engine should run, {fen, multipv}: the player's current turn first, then
+ * the opponent's options while they think, then grading.
+ */
 function wantedAnalysis() {
-  if (reliable && myTurn && !terminal && observedFen && (tipOn || learnOn || auto.enabled()) && !analyses.has(observedFen)) return observedFen;
+  if (reliable && myTurn && !terminal && observedFen && (tipOn || learnOn || auto.enabled()) && !analyses.has(observedFen)) return { fen: observedFen, multipv: 1 };
+  if (wantsOptions()) return { fen: observedFen, multipv: Math.min(OPTION_LINES, settings.optionLines) };
   for (const job of jobs) {
-    if (!analyses.has(job.before)) return job.before;
-    if (!job.terminal && !analyses.has(job.after)) return job.after;
+    if (!analyses.has(job.before)) return { fen: job.before, multipv: 1 };
+    if (!job.terminal && !analyses.has(job.after)) return { fen: job.after, multipv: 1 };
   }
   return null;
+}
+
+let analyzingFen = null;
+let cancelSent = false;
+
+/**
+ * Stops a search that is not for the position on screen when the player's own turn needs one:
+ * the hint (or Auto-play) then waits for no grading or option search to finish first.
+ */
+function cancelStaleSearch() {
+  if (!analyzing || cancelSent || analyzingFen === observedFen) return;
+  const turnNeedsSearch = reliable && myTurn && !terminal && observedFen && (tipOn || learnOn || auto.enabled()) && !analyses.has(observedFen);
+  if (!turnNeedsSearch) return;
+  cancelSent = true;
+  chrome.runtime.sendMessage({ type: 'cancel', fen: analyzingFen }).catch(() => {});
 }
 
 /** Runs one engine search at a time; called every tick and after each result. */
 function pump() {
   if (retired) return;
+  cancelStaleSearch();
   if (analyzing || performance.now() < engineRetryAt) return;
-  const fen = wantedAnalysis();
-  if (!fen) return;
+  const wanted = wantedAnalysis();
+  if (!wanted) return;
+  const { fen, multipv } = wanted;
   analyzing = true;
-  chrome.runtime.sendMessage({ type: 'analyze', fen }).then((result) => {
+  analyzingFen = fen;
+  cancelSent = false;
+  chrome.runtime.sendMessage({ type: 'analyze', fen, multipv, movetime: settings.engineMs }).then((result) => {
     if (!result || result.error) throw new Error(result ? result.error : 'No engine response');
+    // Stopped early for a more urgent search: too shallow to keep; it is searched again when due.
+    if (result.stopped) { console.info(TAG, 'ENGINE_STOPPED', fen); return; }
     const tip = explain(fen, result);
     if (tip) tip.reasons = reasonsFor(fen, result.move, result);
     analyses.set(fen, { result, tip });
+    record.setScore(fen, result.score);
     if (analyses.size > 80) analyses.delete(analyses.keys().next().value);
     lastError = null;
     if (tip) console.info(TAG, 'ENGINE_BESTMOVE', result.move, 'depth=' + result.depth);
@@ -475,9 +697,33 @@ function tap(canvas, x, y) {
   send('click', 'mouse', { ...base, button: 0, buttons: 0 });
 }
 
+/**
+ * Picks the promotion piece Auto-play's move asks for. Duolingo's choices are looked for among the
+ * page's elements (as the Android app does through accessibility); if none are found and the
+ * piece is a queen, the promotion square is tapped once, which picks the queen on boards that
+ * offer it there.
+ */
+function choosePromotion() {
+  if (!promotion || promotion.done || !auto.promotionPending() || promotionFen !== promotion.fen) return;
+  const choices = findPromotionChoices();
+  if (choices) {
+    const target = choices[promotion.piece];
+    const rect = target.getBoundingClientRect();
+    tap(target, rect.left + rect.width / 2, rect.top + rect.height / 2);
+    target.click();
+    promotion.done = true;
+    console.info(TAG, 'AUTO_PROMOTION', promotion.piece, 'page choice');
+  } else if (promotion.piece === 'q' && performance.now() - promotion.at > 1200) {
+    tap(promotion.canvas, promotion.x, promotion.y);
+    promotion.done = true;
+    console.info(TAG, 'AUTO_PROMOTION', 'q', 'square tapped');
+  }
+}
+
 function runAuto() {
   if (!alive()) return;
   if (!auto.enabled()) return;
+  choosePromotion();
   const now = performance.now();
   const foreground = document.visibilityState === 'visible' && onChessPage() && !!boardCanvas();
   const analysis = analyses.get(observedFen);
@@ -489,7 +735,10 @@ function runAuto() {
     if (!alive() || !auto.pending(action)) return;
     tap(canvas, action.toX, action.toY);
     auto.complete(action, true, performance.now());
-    if (action.move.length === 5) promotionFen = action.fen;
+    if (action.move.length === 5) {
+      promotionFen = action.fen;
+      promotion = { fen: action.fen, piece: action.move[4], x: action.toX, y: action.toY, canvas, at: performance.now(), done: false };
+    }
     console.info(TAG, 'AUTO_MOVE_SENT', action.move);
     render();
   };
@@ -504,6 +753,7 @@ function toggleAuto() {
   } else {
     auto.start(performance.now());
     promotionFen = null;
+    promotion = null;
     console.info(TAG, 'AUTO_STARTED');
     pump();
     runAuto();
@@ -528,14 +778,30 @@ function render() {
   const fresh = now - observedAt < STALE_MS;
   const hinted = tipOn;
   const ready = hinted && reliable && fresh && myTurn && !!analysis && !!analysis.tip && !!board;
-  const view = withDebug(viewFor(now, analysis, ready), now);
+  const live = viewFor(now, analysis, ready);
+  infoHistory.record(live.keys || [], live.card, 'move ' + (observedFen ? observedFen.split(' ')[5] : '?'));
+  // Stepping back shows an earlier card in place of the live one; the status line stays live.
+  const nav = infoHistory.nav();
+  const shown = infoHistory.viewing ? infoHistory.viewing.card : live.card;
+  const card = tourStep >= 0 ? tourCard(tourStep)
+    : practice ? puzzleCard(practice.list[practice.index], { ...practice, total: practice.list.length })
+    : settingsOpen ? settingsCard(settings, puzzles.length)
+    : shown && nav ? { ...shown, nav: { ...nav, past: !!infoHistory.viewing } } : shown;
+  const view = withDebug({ ...live, card }, now);
   // The colour chip shows once a board is seen, so a wrong side can be fixed even while it blocks reading.
   const sideChip = lastObservation && onChessPage()
     ? { text: tracker.whiteBottom ? '♔ White' : '♚ Black', manual: tracker.sideSource === 'manual' } : null;
-  dock.update({ ...view, side: sideChip, expanded, tipOn: hinted, autoOn: auto.enabled(), learnOn, coordsOn });
-  arrow.update(ready ? { board, tip: analysis.tip } : null);
+  dock.update({ ...view, side: sideChip, expanded, tipOn: hinted, autoOn: auto.enabled(), learnOn, coordsOn,
+    settingsOn: settingsOpen, textSize: settings.textSize });
+  // A step-by-step hint's first step rings only the piece to move.
+  const step = ready ? currentHintStep(analysis) : null;
+  arrow.update(ready ? { board, tip: step && !step.showArrow ? { ...analysis.tip, fromOnly: true } : analysis.tip } : null);
   // a–h and 1–8 on the board, which Duolingo leaves out, so the squares named in hints can be found.
-  coordinates.update(coordsOn && labelBoard && now - labelSeenAt < LABEL_HOLD_MS && dock.rect() ? labelBoard : null);
+  const boardInView = labelBoard && now - labelSeenAt < LABEL_HOLD_MS && dock.rect();
+  coordinates.update(coordsOn && boardInView ? labelBoard : null);
+  // Settings → Loose pieces: dots on the pieces that can be won where they stand.
+  markers.update(settings.unprotected && boardInView && observedFen && !terminal
+    ? markerDots(labelBoard, memo('loose', observedFen, looseSquares), tracker.whiteBottom ? 'w' : 'b') : null);
 }
 
 /** What the dock shows: a status line with a coloured dot, and an optional card below it. */
@@ -547,7 +813,10 @@ function viewFor(now, analysis, ready) {
 
   // Auto-play states first: they say what the extension is doing on the board.
   if (auto.enabled() || auto.waitingForNextGame()) {
-    if (auto.promotionPending() && promotionFen) return { label: side + 'Choose a promotion', tone: 'yellow', card: note('Pick the promotion piece on the board.') };
+    if (auto.promotionPending() && promotionFen) {
+      return { label: side + (promotion && promotion.done ? 'Promoting…' : 'Choosing a promotion…'), tone: 'yellow',
+        card: note('Auto-play picks the piece Stockfish wants. If nothing happens, pick it yourself.') };
+    }
     if (auto.waitingForNextGame()) return { label: 'Game over', tone: 'blue', card: note('Open a new game to continue.') };
     if (auto.waitingForBoard()) return { label: side + 'Re-reading the board…', tone: 'yellow', card: unclear ? note(unclear) : null };
     if (auto.waitingForMove()) return { label: side + 'Checking the move…', tone: 'yellow', card: null };
@@ -566,26 +835,54 @@ function viewFor(now, analysis, ready) {
     return { label: 'Game over', tone: 'green',
       card: review.moves.length ? note('Tap 📊 Review to see how you did.') : null };
   }
-  if (learnOn && verdict && verdict.pending) {
-    return { label: `Grading ${verdict.san}…`, tone: 'purple', card: note('Comparing your move with Stockfish.') };
+
+  // Every button that is on adds its own block, so one never hides another's. Blocks with a key
+  // are information worth keeping in the history; the others are passing status notes.
+  const tipBlock = ready ? { key: 'tip ' + observedFen, card: foldable('tip', tipCard(analysis)) } : null;
+  let optionsBlock = null;
+  if (tipOn && !myTurn && settings.optionLines) {
+    const options = optionsFor(observedFen);
+    const pick = optionPick.fen === observedFen ? optionPick.index : 0;
+    optionsBlock = options && options.length ? { key: 'options ' + observedFen, card: foldable('options', optionsCard(options, observedFen, tracker.whiteBottom, pick)) }
+      : { card: note(options ? 'No sensible move found for them.' : 'Looking at what they can play…') };
   }
-  // Learn mode also grades the opponent; their last move is shown under whatever else is up.
-  const theirs = learnOn && opponentVerdict ? [opponentBlock(opponentVerdict)] : null;
-  if (ready) return { label: side + 'Your turn', tone: 'green', card: { ...tipCard(analysis), extras: theirs } };
-  if (auto.enabled()) return { label: side + (myTurn ? 'Auto is thinking…' : 'Auto · opponent’s turn'), tone: 'blue', card: null };
-  // Learning mode: the grade of the last move stays up until the player moves again, since the
-  // opponent usually replies before it could be read.
-  if (learnOn) {
-    const label = side + (!myTurn ? 'Opponent’s turn' : tipOn ? 'Your turn · finding a hint…' : 'Your turn · guess!');
-    const tone = myTurn ? 'purple' : 'subtle';
-    if (verdict) return { label, tone, card: { ...verdictCard(verdict, 'Your last move', board.whiteBottom), extras: theirs } };
-    if (myTurn) return { label, tone, card: { ...note('Play your move; Stockfish will grade it.\nStuck? Tap ♞ Hint.'), extras: theirs } };
-    return { label, tone, card: theirs ? { extras: theirs } : null };
+  let mineBlock = null;
+  if (learnOn && verdict) {
+    mineBlock = verdict.pending
+      ? { card: { caption: 'Your last move', title: `Grading ${verdict.san}…`, note: 'Comparing your move with Stockfish.' } }
+      : { key: 'mine ' + verdict.fen + ' ' + verdict.uci, card: foldable('mine', verdictCard(verdict, 'Your last move', tracker.whiteBottom)) };
   }
-  if (tipOn && myTurn) return { label: side + 'Thinking…', tone: 'yellow', card: null };
-  if (!tipOn && !auto.enabled() && auto.note) return { label: side + coachStatus, tone: 'subtle', card: note(auto.note) };
-  return { label: side + coachStatus, tone: tipOn ? 'green' : 'subtle',
-    card: !tipOn && myTurn ? note('Tap ♞ Hint for the best move, or 🎓 Learn to practise guessing it.') : null };
+  // Learn also grades the opponent's last move.
+  const theirsBlock = learnOn && opponentVerdict ? { key: 'theirs ' + opponentVerdict.fen + ' ' + opponentVerdict.uci, card: foldable('theirs', opponentBlock(opponentVerdict)) } : null;
+  // On your turn the hint comes first; while they think, the grade of your move just played.
+  const blocks = (myTurn ? [tipBlock, mineBlock, theirsBlock] : [mineBlock, optionsBlock, theirsBlock]).filter(Boolean);
+  const named = openingAt(OPENINGS, observedFen);
+  if (named) gameOpening = named;
+  if (gameOpening && (tipOn || learnOn) && moveNumber(observedFen) <= OPENING_UNTIL_MOVE) blocks.push({ card: foldable('opening', openingCard(gameOpening)) });
+  if (learnOn && myTurn && !verdict && !tipBlock) blocks.push({ card: note('Play your move; Stockfish will grade it.\nStuck? Tap ♞ Hint.') });
+  const composed = blocks.length ? { ...blocks[0].card, extras: blocks.slice(1).map((block) => block.card) } : null;
+  const keys = blocks.filter((block) => block.key).map((block) => block.key);
+  const view = (label, tone, card = composed) => ({ label, tone, card, keys });
+
+  if (learnOn && verdict && verdict.pending) return view(`Grading ${verdict.san}…`, 'purple');
+  if (ready) return view(side + 'Your turn', 'green');
+  if (auto.enabled()) return view(side + (myTurn ? 'Auto is thinking…' : 'Auto · opponent’s turn'), 'blue');
+  if (learnOn) return view(side + (!myTurn ? 'Opponent’s turn' : tipOn ? 'Your turn · finding a hint…' : 'Your turn · guess!'), myTurn ? 'purple' : 'subtle');
+  if (tipOn && myTurn) return view(side + 'Thinking…', 'yellow');
+  if (tipOn) return view(side + 'Opponent’s turn', 'green');
+  if (!auto.enabled() && auto.note) return view(side + coachStatus, 'subtle', note(auto.note));
+  return view(side + coachStatus, 'subtle', myTurn ? note('Tap ♞ Hint for the best move, or 🎓 Learn to practise guessing it.') : null);
+}
+
+/** The opponent's options in a position they are to move in, once its MultiPV search is in. */
+let optionsMemo = { fen: null, lines: null, options: null };
+function optionsFor(fen) {
+  const analysis = analyses.get(fen);
+  if (!analysis || !analysis.result.lines) return null;
+  if (optionsMemo.fen !== fen || optionsMemo.lines !== analysis.result.lines) {
+    optionsMemo = { fen, lines: analysis.result.lines, options: opponentOptions(fen, analysis.result.lines) };
+  }
+  return optionsMemo.options;
 }
 
 /** Debug mode: adds what detection sees to the dock, so a screenshot of it says what went wrong. */
@@ -608,7 +905,36 @@ function withDebug(view, now) {
 }
 
 /** The hint card: which piece goes where in words (the arrow shows it on the board), and why. */
+function moveNumber(fen) { return Number((fen || '').split(' ')[5]) || 1; }
+
+/** One cached result per kind of work, for the position on screen (so it is not redone every tick). */
+const memos = {};
+function memo(kind, fen, work) {
+  if (!memos[kind] || memos[kind].fen !== fen) memos[kind] = { fen, value: work(fen) };
+  return memos[kind].value;
+}
+
+/** Settings → Threats: what the opponent threatens in the position on screen, as a line for the hint. */
+function threatLine() {
+  if (!settings.threats || !observedFen) return '';
+  const threat = memo('threat', observedFen, threatOf);
+  return threat ? '⚠ ' + threat.text + '\n\n' : '';
+}
+
+/** How far the hint for the current position is revealed: null for a whole-move hint. */
+function currentHintStep(analysis) {
+  if (settings.hintLevel !== 'steps' || !analysis || !analysis.tip) return null;
+  if (hintState.fen !== observedFen) hintState = { fen: observedFen, step: 1 };
+  if (hintState.step >= LAST_STEP) return null;
+  return hintStep(observedFen, analysis.result.move, hintState.step);
+}
+
 function tipCard(analysis) {
+  const step = currentHintStep(analysis);
+  if (step) {
+    return { caption: `Hint · step ${step.step} of ${LAST_STEP}`, title: step.title, note: threatLine() + step.note,
+      actions: [{ id: 'hint-more', label: step.step === 1 ? 'Show where it goes' : 'Show why', primary: true }] };
+  }
   const { result, tip } = analysis;
   const rows = [];
   if (result.score) rows.push(['Eval', formatScore(result.score)]);
@@ -616,7 +942,7 @@ function tipCard(analysis) {
   if (line) rows.push(['Line', line]);
   const why = tip.reasons && tip.reasons.length ? tip.reasons.map((reason) => '• ' + reason).join('\n') : tip.feature;
   return { caption: 'Best move · follow the arrow', title: `${tip.glyphTitle.split(' ')[0]} ${moveWords(observedFen, result.move)}`,
-    note: 'Why:\n' + why, rows };
+    note: threatLine() + 'Why:\n' + why, rows };
 }
 
 /** True once this script's extension was reloaded or removed; chrome.* calls then throw. */
@@ -637,10 +963,12 @@ function retire(reason) {
   dock.destroy();
   arrow.destroy();
   coordinates.destroy();
+  markers.destroy();
   reviewCard.destroy();
   debug.destroy();
   document.removeEventListener('visibilitychange', tick);
   window.removeEventListener('resize', render);
+  window.removeEventListener('keydown', onShortcut, true);
   window.removeEventListener('scroll', onScroll, true);
   try { chrome.runtime.onMessage.removeListener(onMessage); } catch { /* extension context gone */ }
   console.info(TAG, 'RETIRED ·', reason);
@@ -665,15 +993,17 @@ function tick() {
   } else {
     arrow.update(null);
     coordinates.update(null);
+    markers.update(null);
   }
   if (active) render();
-  timer = setTimeout(tick, auto.enabled() ? 250 : 400);
+  // A hidden tab reads nothing; look in on it rarely (visibilitychange wakes it at once anyway).
+  timer = setTimeout(tick, document.visibilityState !== 'visible' ? 3000 : auto.enabled() ? 250 : 400);
 }
 
 function onMessage(message) {
   if (message.type === 'toggle-dock' && alive()) { dock.toggleWanted(); tick(); }
 }
-function onScroll() { board = null; labelBoard = null; arrow.update(null); coordinates.update(null); }
+function onScroll() { board = null; labelBoard = null; arrow.update(null); coordinates.update(null); markers.update(null); }
 chrome.runtime.onMessage.addListener(onMessage);
 document.addEventListener('visibilitychange', tick);
 window.addEventListener('resize', render);

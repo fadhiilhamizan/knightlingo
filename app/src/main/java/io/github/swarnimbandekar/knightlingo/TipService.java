@@ -78,15 +78,33 @@ public final class TipService extends Service {
     private volatile long boardSeenAt = -1;
     /** The board the coordinate labels are drawn on, {left, top, size} on screen, or null when hidden. */
     private volatile float[] labelsShown;
+    /** The loose-piece dots drawn: board {left, top, size}, its turn, and the squares; null when none. */
+    private record DotsShown(float left, float top, float size, boolean whiteBottom, List<String> squares) {}
+    private volatile DotsShown dotsShown;
     /** Board coordinates (a–h, 1–8) are off until the player turns them on; the choice is kept. */
     private boolean coordsOn;
     private static final long LABEL_HOLD_MS = 2500;
-    private TextView coordsChip;
+    private TextView coordsChip, gearChip;
+    /** The player's settings (⚙ in the dock); main thread. The engine thread reads its own copies below. */
+    private UserSettings settings = new UserSettings();
+    private volatile int engineMs = 1000, optionLines = OpponentOptions.LINES;
+    private boolean settingsOpen;
+    /** The first-run tour: the page shown, or -1 when it is not showing. */
+    private int tourStep = -1;
+    /** Blocks the player folded to their title, by kind: tip, mine, options, theirs. */
+    private final java.util.Set<String> folded = new java.util.HashSet<>();
+    /** Step-by-step hints: how far the hint for the current position has been revealed. */
+    private String hintFen;
+    private int hintStep = 1;
+    /** The opponent's option shown on the options card's board, for the position it was picked in. */
+    private String optionPickFen;
+    private int optionPick;
+    /** Earlier dock cards, for ‹ › above the card; a new game starts it afresh. */
+    private final InfoHistory history = new InfoHistory();
+    private int historyGame = -1;
     private TextView foldLabel;
-    private CappedScroll cardScroll;
-    /** The dock's second layer, below the buttons: the full card when the status is tapped. */
-    private LinearLayout cardBody;
-    private Object cardKey;
+    /** The dock's second layer, below the buttons: ‹ Latest › and the full card when the status is tapped. */
+    private DockCardArea cardArea;
     private ReviewSheet reviewSheet;
     private TextView frameLabel;
     private ArrowView arrow;
@@ -109,6 +127,9 @@ public final class TipService extends Service {
     private volatile boolean myTurn;
     private final ExecutorService engineWorker = Executors.newSingleThreadExecutor();
     private final AtomicBoolean analyzing = new AtomicBoolean();
+    /** The position being searched, and whether that search was stopped for a more urgent one. */
+    private volatile String searchingFen;
+    private volatile boolean searchStopped;
     private volatile StockfishEngine engine;
     /** Engine analyses and the learning-mode state (grades, review) for this connection. */
     private final LearnSession session = new LearnSession();
@@ -217,6 +238,12 @@ public final class TipService extends Service {
             tipOn = false;
             learnOn = getSharedPreferences("settings", MODE_PRIVATE).getBoolean("learnOn", false);
             coordsOn = getSharedPreferences("settings", MODE_PRIVATE).getBoolean("coordsOn", false);
+            settings = UserSettings.load(getSharedPreferences("settings", MODE_PRIVATE));
+            applySettings();
+            android.content.SharedPreferences stored = getSharedPreferences("settings", MODE_PRIVATE);
+            tourStep = stored.getBoolean("tourDone", false) ? -1 : 0;
+            folded.clear();
+            for (String kind : stored.getString("folded", "").split(",")) if (!kind.isEmpty()) folded.add(kind);
             autoPlaying = false;
             lastError = null;
             coachStatus = "Waiting for the first screen";
@@ -288,12 +315,17 @@ public final class TipService extends Service {
             // A full-screen board search costs ~2 s; while no board is visible (result screen,
             // menus) back off so the phone is not kept at full CPU.
             long interval = Math.max(autoPlaying ? 250 : 500, Math.min(3000, failedReadMillis * 2));
+            // Battery: with the screen off, or Duolingo not in front, nothing is read; look again
+            // now and then (the frames are still delivered, so the capture itself keeps running).
+            boolean idle = !screenOn() || !capturedVisible;
+            if (idle) interval = IDLE_FRAME_MS;
             imageHandler.removeCallbacks(heartbeat);
             if (now - lastFrameCheck < interval) {
                 imageHandler.postDelayed(heartbeat, interval - (now - lastFrameCheck));
                 return;
             }
             lastFrameCheck = now;
+            if (idle) { imageHandler.postDelayed(heartbeat, interval); return; }
             try {
                 Image image = held;
                 frameWidth = image.getWidth();
@@ -314,8 +346,19 @@ public final class TipService extends Service {
         }
     }
 
+    /** Logged once per connection when frames are grainy and get smoothed. */
+    private boolean grainLogged;
+
+    /** How often an idle capture is looked at (screen off, Duolingo not in front). */
+    private static final long IDLE_FRAME_MS = 3000;
+
+    private boolean screenOn() {
+        android.os.PowerManager power = getSystemService(android.os.PowerManager.class);
+        return power == null || power.isInteractive();
+    }
+
     private void readBoard(Image image) {
-        if (!capturedVisible) return;
+        if (!capturedVisible || cardEnlarged) return;
         // One bulk copy per read: the vision samples hundreds of thousands of pixels, and reading
         // each through the direct buffer and Image.Plane getters took about a second per frame.
         Image.Plane plane = image.getPlanes()[0];
@@ -335,6 +378,13 @@ public final class TipService extends Service {
                 return (pixels[offset] & 255) << 16 | (pixels[offset + 1] & 255) << 8 | pixels[offset + 2] & 255;
             }
         };
+        // A texture over the whole display (Xiaomi's reading mode, "paper") makes every pixel
+        // grainy and the board unreadable: smooth such frames first.
+        double noise = FrameNoise.estimate(frame);
+        if (noise > FrameNoise.SMOOTH_ABOVE) {
+            frame = FrameNoise.smoothed(frame, 2);
+            if (!grainLogged) { grainLogged = true; Log.i(TAG, "FRAME_GRAIN noise=" + noise + " smoothing"); }
+        }
         // Only the selected Duolingo task may be captured. A full-display capture includes our
         // mint button, then our arrows, creating a recognition feedback loop. Fail with a stable
         // instruction instead of repeatedly hiding and repainting a move.
@@ -366,6 +416,12 @@ public final class TipService extends Service {
             // Our own a–h / 1–8 labels are in this frame too: read each label box from beside it.
             frame = BoardLabels.masked(frame, BoardLabels.boxes(labelled[0] / scale, (labelled[1] - offset) / scale,
                     labelled[2] / scale, 2));
+        }
+        DotsShown marked = dotsShown;
+        if (fullDisplay && marked != null) {
+            // And the loose-piece dots: each dot's corner is read from the square's edge beside it.
+            frame = BoardLabels.masked(frame, BoardLabels.markBoxes(marked.left() / scale, (marked.top() - offset) / scale,
+                    marked.size() / scale, marked.whiteBottom(), marked.squares(), 2));
         }
         ArrowGuard.Shown shown = arrowShown;
         if (fullDisplay) {
@@ -461,15 +517,23 @@ public final class TipService extends Service {
      * Learn and Auto-play), then the positions Learn mode still needs to grade moves.
      */
     private void requestAnalysis() {
-        if (!running || SystemClock.elapsedRealtime() < engineRetryAt) return;
-        String fen = session.wanted(observedFen, reliable, myTurn, observedTerminal, tipOn || learnOn || autoPlaying);
-        if (fen == null || !analyzing.compareAndSet(false, true)) return;
+        if (!running || SystemClock.elapsedRealtime() < engineRetryAt || !screenOn()) return;
+        cancelStaleSearch();
+        LearnSession.Request request = session.next(observedFen, reliable, myTurn, observedTerminal, tipOn || learnOn || autoPlaying, tipOn && optionLines > 0);
+        if (request == null || !analyzing.compareAndSet(false, true)) return;
+        String fen = request.fen();
         engineWorker.execute(() -> {
             try {
                 if (engine == null) engine = new StockfishEngine(new File(getApplicationInfo().nativeLibraryDir, "libstockfish.so"));
                 if (releasing) return;
-                StockfishEngine.Result result = engine.analyze(fen);
+                int lines = request.multipv() > 1 ? Math.min(request.multipv(), Math.max(1, optionLines)) : 1;
+                searchStopped = false;
+                searchingFen = fen;
+                StockfishEngine.Result result;
+                try { result = engine.analyze(fen, lines, engineMs); } finally { searchingFen = null; }
                 if (releasing) return;
+                // Stopped early: too shallow to keep; the position is searched again when it is due.
+                if (searchStopped) { Log.i(TAG, "ENGINE_STOPPED " + fen); return; }
                 LearnSession.Analysis analysis = session.store(fen, result);
                 lastError = null;
                 if (analysis.tip() != null) Log.i(TAG, "ENGINE_BESTMOVE " + result.move() + " depth=" + result.depth()
@@ -490,6 +554,21 @@ public final class TipService extends Service {
                 main.post(() -> { checkReview(); runAuto(); showCurrentTip(); requestAnalysis(); });
             }
         });
+    }
+
+    /**
+     * Stops a search that is not for the position on screen when the player's own turn needs one:
+     * the hint (or Auto-play) then waits for no grading or option search to finish first.
+     */
+    private void cancelStaleSearch() {
+        String searching = searchingFen;
+        StockfishEngine running = engine;
+        if (searching == null || running == null || searchStopped || searching.equals(observedFen)) return;
+        boolean turnNeedsSearch = reliable && myTurn && !observedTerminal && observedFen != null
+                && (tipOn || learnOn || autoPlaying) && session.analysis(observedFen) == null;
+        if (!turnNeedsSearch) return;
+        searchStopped = true;
+        running.stop();
     }
 
     private Coach.Entry loggedVerdict, loggedOpponentVerdict;
@@ -538,7 +617,7 @@ public final class TipService extends Service {
         long now = SystemClock.elapsedRealtime();
         LearnSession.Analysis analysis = current();
         boolean fresh = now - observedAt < 1500;
-        boolean ready = tipOn && reliable && fresh && myTurn && inputWait.isEmpty() && analysis != null;
+        boolean ready = tipOn && reliable && fresh && myTurn && inputWait.isEmpty() && analysis != null && !cardEnlarged;
         boolean waiting = auto.enabled() && (!inputWait.isEmpty() || auto.waitingForBoard() || auto.waitingForMove());
         AutoPlay.Position position = autoPosition;
         ChessTouchService touch = ChessTouchService.current();
@@ -569,6 +648,7 @@ public final class TipService extends Service {
                 : !reliable ? (coachDetail.isEmpty() ? "Keep the whole board visible on screen." : coachDetail.replace('\n', ' ')) + boardHint(now)
                 : observedTerminal ? (session.hasReview() ? "Tap 📊 Review to see how you did." : "")
                 : !tipOn && myTurn ? "Tap ♞ Hint for the best move, or 🎓 Learn to practise guessing it." : "";
+        if (cardEnlarged) { label = "Paused · card enlarged"; detail = "Tap ⤡ Smaller to read the board again."; }
         PanelStatus.Text shown = panelStatus.update(now, new PanelStatus.Text(label, detail), waiting || !reliable || !fresh);
         int dot = wholeScreenDetected || lastError != null ? Ui.RED : ready ? Ui.GREEN
                 : waiting || (tipOn || learnOn) && !reliable || tipOn && myTurn && !observedTerminal ? Ui.YELLOW
@@ -579,39 +659,94 @@ public final class TipService extends Service {
             frameLabel.setText(shown.label());
             Log.i(TAG, "PANEL_STATUS " + shown.label().replace('\n', '|'));
         }
+        // Every button that is on adds its own block, so one never hides another's. Blocks with a key
+        // are information worth keeping in the history; the others are passing status notes.
         List<CoachCards.Card> cards = new java.util.ArrayList<>();
-        Coach.Entry theirs = learnOn && !auto.enabled() && reliable ? session.opponentVerdict() : null;
-        if (ready) {
-            cards.add(CoachCards.tip(analysis.fen(), analysis.tip(), analysis.result()));
-            if (theirs != null) cards.add(CoachCards.opponent(theirs));
-        } else if (pending != null) {
-            cards.add(CoachCards.note("Comparing your move with Stockfish."));
-        } else if (learning) {
-            Coach.Entry verdict = session.verdict();
-            if (verdict != null) cards.add(CoachCards.verdict(verdict, "Your last move"));
-            else if (myTurn) cards.add(CoachCards.note("Play your move; Stockfish will grade it.\nStuck? Tap ♞ Hint."));
-            if (theirs != null) cards.add(CoachCards.opponent(theirs));
-        } else if (!shown.detail().isEmpty()) {
-            cards.add(CoachCards.note(shown.detail()));
+        List<String> keys = new java.util.ArrayList<>();
+        if (reliable && !observedTerminal && !auto.waitingForNextGame()) {
+            boolean grading = learnOn && !auto.enabled();
+            Coach.Entry verdict = grading ? session.verdict() : null, theirs = grading ? session.opponentVerdict() : null;
+            String gradingSan = grading ? session.pendingSan() : null;
+            HintSteps.Step step = ready ? currentHintStep(analysis) : null;
+            Block tipBlock = !ready ? null : block("tip " + analysis.fen(), step == null
+                    ? CoachCards.tip(analysis.fen(), analysis.tip(), analysis.result(), threatLine())
+                    : new CoachCards.Card("Hint · step " + step.step() + " of " + HintSteps.LAST, null, null, step.title(), threatLine() + step.note(), null,
+                            List.of(), List.of(), List.of(), List.of(new CoachCards.Action("hint-more", step.step() == 1 ? "Show where it goes" : "Show why", true))));
+            Block mineBlock = gradingSan != null
+                    ? block(null, new CoachCards.Card("Your last move", null, null, "Grading " + gradingSan + "…", "Comparing your move with Stockfish.", null, List.of(), List.of()))
+                    : verdict != null ? block("mine " + verdict.fen() + " " + verdict.uci(), CoachCards.verdict(verdict, "Your last move")) : null;
+            Block optionsBlock = null;
+            if (tipOn && !myTurn && observedFen != null && optionLines > 0) {
+                List<OpponentOptions.Option> options = session.options(observedFen);
+                int pick = java.util.Objects.equals(optionPickFen, observedFen) ? optionPick : 0;
+                optionsBlock = options != null && !options.isEmpty() ? block("options " + observedFen, OpponentOptions.card(options, observedFen, observedWhiteBottom, pick))
+                        : block(null, CoachCards.note(options == null ? "Looking at what they can play…" : "No sensible move found for them."));
+            }
+            // Learn also grades the opponent's last move.
+            Block theirsBlock = theirs != null ? block("theirs " + theirs.fen() + " " + theirs.uci(), CoachCards.opponent(theirs)) : null;
+            // On your turn the hint comes first; while they think, the grade of your move just played.
+            Block[] order = myTurn ? new Block[]{tipBlock, mineBlock, theirsBlock} : new Block[]{mineBlock, optionsBlock, theirsBlock};
+            for (Block one : order) {
+                if (one == null) continue;
+                if (one.key() != null) keys.add(one.key());
+                cards.add(one.card());
+            }
+            if (grading && myTurn && verdict == null && tipBlock == null && gradingSan == null)
+                cards.add(CoachCards.note("Play your move; Stockfish will grade it.\nStuck? Tap ♞ Hint."));
+            // Before a new game clears the opening, which the stats record.
+            Openings.Opening last = notes.lastOpening();
+            if (practice().save(session, last == null ? null : last.name())) Log.i(TAG, "STATS_GAME games=" + practice().stats().games);
+            Openings.Opening gameOpening = notes.opening(observedFen, session.games());
+            if (gameOpening != null && (tipOn || learnOn) && Openings.moveNumber(observedFen) <= Openings.UNTIL_MOVE)
+                cards.add(block("opening", Openings.card(gameOpening)).card());
         }
-        foldLabel.setVisibility(cards.isEmpty() ? View.GONE : View.VISIBLE);
+        if (cards.isEmpty() && !shown.detail().isEmpty()) cards.add(CoachCards.note(shown.detail()));
+        if (historyGame != session.games()) { historyGame = session.games(); history.clear(); }
+        history.record(keys, cards, "move " + (observedFen == null ? "?" : observedFen.split(" ")[observedFen.split(" ").length - 1]));
+        // Stepping back shows an earlier card in place of the live one; the status line stays live.
+        InfoHistory.Entry earlier = history.viewing();
+        List<CoachCards.Card> showing = earlier != null ? earlier.cards : cards;
+        foldLabel.setVisibility(showing.isEmpty() ? View.GONE : View.VISIBLE);
         foldLabel.setText(expanded ? "▾" : "▸");
-        showCards(expanded ? cards : List.of());
+        if (settingsOpen) showing = List.of(settings.card(practice().puzzles().size()));
+        if (practice().active()) showing = List.of(practice().card());
+        if (tourStep >= 0) showing = List.of(Tour.card(tourStep));
+        if (cardArea != null) {
+            cardArea.showNav(expanded && !settingsOpen && !practice().active() && tourStep < 0 ? history.nav() : null);
+            fitCard();
+            cardArea.showCards(expanded ? showing : List.of());
+        }
         // a–h and 1–8 on the board, which Duolingo leaves out, so the squares named in hints can be found.
         // Each move leaves the board unconfirmed for a moment (the piece slides, the position is
         // checked); keep the labels on the board as last confirmed until no board has been seen
         // for LABEL_HOLD_MS, so they do not blink with every move.
-        boolean boardInView = boardSeenAt >= 0 && now - boardSeenAt < LABEL_HOLD_MS;
+        boolean boardInView = boardSeenAt >= 0 && now - boardSeenAt < LABEL_HOLD_MS && !cardEnlarged;
         BoardVision.Observation labelBoard = coordsOn && boardInView && capturedVisible && !wholeScreenDetected ? observedBoard : null;
         if (labelBoard != null) ensureArrow();
         if (arrow != null) arrow.labels(labelBoard, observedWhiteBottom);
         labelsShown = labelBoard == null || arrow == null ? null : new float[]{labelBoard.left(), labelBoard.top(), labelBoard.size()};
+        // Settings → Loose pieces: dots on the pieces that can be won where they stand.
+        BoardVision.Observation dotBoard = settings.on("unprotected") && boardInView && capturedVisible && !wholeScreenDetected
+                && observedFen != null && !observedTerminal ? observedBoard : null;
+        List<String> squares = new java.util.ArrayList<>();
+        List<Boolean> mine = new java.util.ArrayList<>();
+        if (dotBoard != null) {
+            char me = observedWhiteBottom ? 'w' : 'b';
+            for (MoveReasons.Loose loose : notes.loose(observedFen)) {
+                squares.add(loose.square());
+                mine.add((Character.isUpperCase(loose.piece()) ? 'w' : 'b') == me);
+            }
+        }
+        if (!squares.isEmpty()) ensureArrow();
+        if (arrow != null) arrow.dots(squares.isEmpty() ? List.of() : BoardLabels.dots(dotBoard.left(), dotBoard.top(), dotBoard.size(), observedWhiteBottom, squares, mine));
+        dotsShown = squares.isEmpty() || arrow == null ? null : new DotsShown(dotBoard.left(), dotBoard.top(), dotBoard.size(), observedWhiteBottom, squares);
         ArrowGuard.Shown drawn = null;
         if (ready && !(fullDisplay && arrowSuppressed)) {
             ensureArrow();
             BoardVision.Observation board = observedBoard;
             if (arrow != null && board != null) {
-                arrow.update(board, analysis.tip(), observedWhiteBottom);
+                HintSteps.Step step = currentHintStep(analysis);
+                arrow.update(board, analysis.tip(), observedWhiteBottom, step != null && !step.showArrow());
                 drawn = new ArrowGuard.Shown(board.left(), board.top(), board.size(), analysis.tip().move(), observedWhiteBottom);
             }
         } else if (arrow != null) arrow.update(null, null, true);
@@ -678,7 +813,7 @@ public final class TipService extends Service {
         Log.i(TAG, "AUTO_TAP_MOVE " + action.move() + " selected=" + action.sourceSelected() + " attempt=" + action.attempt());
         Runnable destination = () -> {
             if (!auto.pending(action) || releasing) return;
-            if (panelInteracting || !capturedVisible || wholeScreenDetected || panelCovers(action.toX(), action.toY())) {
+            if (panelInteracting || cardEnlarged || !capturedVisible || wholeScreenDetected || panelCovers(action.toX(), action.toY())) {
                 finishMove(action, false);
                 return;
             }
@@ -831,7 +966,9 @@ public final class TipService extends Service {
      * status line with a coloured dot, and a card below it that tapping the status folds.
      */
     private void showPanel() {
-        int width = Math.min(Ui.dp(this, 296), windows.getMaximumWindowMetrics().getBounds().width() - Ui.dp(this, 16));
+        // Wider on a phone than the 296dp of old: fewer lines per card, so more of it fits above the
+        // board; the left edge still leaves Duolingo's ✕ (top left) free.
+        int width = Math.min(Ui.dp(this, 340), windows.getMaximumWindowMetrics().getBounds().width() - Ui.dp(this, 16));
         panel = Ui.column(this);
         int pad = Ui.dp(this, 10);
         panel.setPadding(pad, pad, pad, pad);
@@ -905,22 +1042,19 @@ public final class TipService extends Service {
         LinearLayout.LayoutParams coordsParams = new LinearLayout.LayoutParams(-2, -2);
         coordsParams.leftMargin = Ui.dp(this, 7);
         status.addView(coordsChip, coordsParams);
+        gearChip = Ui.text(this, "⚙", 16, Ui.MUTED, true);
+        gearChip.setPadding(Ui.dp(this, 6), 0, Ui.dp(this, 2), 0);
+        gearChip.setOnClickListener(view -> { settingsOpen = !settingsOpen; expanded = true; styleGearChip(); showCurrentTip(); });
+        status.addView(gearChip, new LinearLayout.LayoutParams(-2, -2));
+        styleGearChip();
         styleCoordsChip();
         status.addView(foldLabel, foldParams);
         status.setOnClickListener(view -> { expanded = !expanded; panelStatus.reset(); showCurrentTip(); });
 
-        cardScroll = new CappedScroll(this);
-        cardScroll.setVisibility(View.GONE);
-        cardScroll.setBackground(Ui.background(0x0dffffff, 12, this));
-        cardScroll.setClipToOutline(true);
-        cardScroll.setVerticalScrollBarEnabled(false);
-        cardBody = Ui.column(this);
-        cardBody.setPadding(pad, pad, pad, pad);
-        cardScroll.addView(cardBody, new android.widget.FrameLayout.LayoutParams(-1, -2));
-        LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(-1, -2);
-        scrollParams.topMargin = Ui.dp(this, 8);
-        panel.addView(cardScroll, scrollParams);
-        reviewSheet = new ReviewSheet(this, windows, this::dockRect);
+        cardArea = new DockCardArea(this, panel, history, cardListener, () -> { expanded = true; showCurrentTip(); },
+                this::onCardEnlarged, this::keepCardEnlarged);
+        reviewSheet = new ReviewSheet(this, windows, this::dockRect, () -> practice().stats().summary(), () -> practice().puzzles().size(),
+                () -> { startPractice(); showCurrentTip(); });
 
         panelParams = new WindowManager.LayoutParams(width, WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -949,23 +1083,6 @@ public final class TipService extends Service {
         int[] at = new int[2];
         panel.getLocationOnScreen(at);
         return new Rect(at[0], at[1], at[0] + panel.getWidth(), at[1] + panel.getHeight());
-    }
-
-    /** A scroll view with an adjustable maximum height. */
-    private static final class CappedScroll extends android.widget.ScrollView {
-        private int maxHeight = Integer.MAX_VALUE;
-
-        CappedScroll(android.content.Context context) { super(context); }
-
-        void setMaxHeight(int value) {
-            if (value == maxHeight) return;
-            maxHeight = value;
-            requestLayout();
-        }
-
-        @Override protected void onMeasure(int widthSpec, int heightSpec) {
-            super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(maxHeight, MeasureSpec.AT_MOST));
-        }
     }
 
     /**
@@ -1030,40 +1147,135 @@ public final class TipService extends Service {
     }
 
     /** Rebuilds the dock's card only when what it shows changed, and keeps it off the board. */
-    private void showCards(List<CoachCards.Card> cards) {
-        fitCard();
-        StringBuilder key = new StringBuilder();
-        for (CoachCards.Card card : cards) {
-            key.append(card.caption()).append('|').append(card.badge()).append('|').append(card.title()).append('|')
-                    .append(card.note()).append('|').append(card.diagram()).append('|');
-            for (String[] row : card.rows()) key.append(String.join("=", row)).append(';');
-            key.append('\n');
+    /** Puts settings that live in other objects into effect. */
+    private void applySettings() {
+        history.setLimit(settings.number("historySize"));
+        auto.delay = settings.number("autoDelayMs");
+        engineMs = settings.number("engineMs");
+        optionLines = settings.number("optionLines");
+        CardViews.textScale = settings.number("textSize") / 100f;
+        if (cardArea != null) cardArea.redraw(); // redraw the card at the new text size
+    }
+
+    /** Taps on the card's setting choices and buttons. */
+    private final CardViews.Listener cardListener = new CardViews.Listener() {
+        @Override public void onChoice(String key, String value) {
+            if (key.equals("pick-option")) {
+                optionPickFen = observedFen;
+                optionPick = Integer.parseInt(value);
+                showCurrentTip();
+                return;
+            }
+            settings.set(key, value);
+            settings.save(getSharedPreferences("settings", MODE_PRIVATE));
+            applySettings();
+            showCurrentTip();
         }
-        String value = key.toString();
-        if (value.equals(cardKey)) return;
-        cardKey = value;
-        if (cards.isEmpty()) { cardBody.removeAllViews(); cardScroll.setVisibility(View.GONE); return; }
-        CardViews.show(cardBody, cards, 236);
-        cardScroll.setVisibility(View.VISIBLE);
-        cardScroll.scrollTo(0, 0);
+        @Override public void onAction(String id) {
+            switch (id) {
+                case "close-settings" -> { settingsOpen = false; styleGearChip(); }
+                case "tour" -> { settingsOpen = false; styleGearChip(); tourStep = 0; expanded = true; }
+                case "tour-next" -> tourStep = Math.min(Tour.PAGES.size() - 1, tourStep + 1);
+                case "tour-back" -> tourStep = Math.max(0, tourStep - 1);
+                case "tour-done" -> { tourStep = -1; getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("tourDone", true).apply(); }
+                case "practise" -> startPractice();
+                case "hint-more" -> { if (java.util.Objects.equals(hintFen, observedFen)) hintStep = Math.min(HintSteps.LAST, hintStep + 1); }
+                default -> {
+                    if (practice().handle(id)) break;
+                    if (id.startsWith("fold:")) {
+                        String kind = id.substring(5);
+                        if (!folded.remove(kind)) folded.add(kind);
+                        getSharedPreferences("settings", MODE_PRIVATE).edit().putString("folded", String.join(",", folded)).apply();
+                    } else {
+                        Runnable action = cardActions.get(id);
+                        if (action != null) action.run();
+                    }
+                }
+            }
+            showCurrentTip();
+        }
+    };
+    /** More card buttons, added by the features that show them. */
+    private final java.util.Map<String, Runnable> cardActions = new java.util.HashMap<>();
+
+    /** Puzzles from mistakes and the stats across games, and the puzzle being practised. */
+    private Practice practice;
+    private final PositionNotes notes = new PositionNotes(this::loadOpenings);
+
+    private Practice practice() {
+        if (practice == null) practice = new Practice(getSharedPreferences("settings", MODE_PRIVATE));
+        return practice;
+    }
+
+    private Openings loadOpenings() {
+        try (java.io.InputStream in = getAssets().open("openings.tsv")) {
+            Openings loaded = new Openings(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            for (String name : loaded.skipped) Log.w(TAG, "OPENING_BAD_LINE " + name);
+            return loaded;
+        } catch (java.io.IOException error) {
+            Log.w(TAG, "OPENINGS_UNREADABLE", error);
+            return new Openings("");
+        }
+    }
+
+    private void startPractice() {
+        if (!practice().start()) return;
+        settingsOpen = false;
+        styleGearChip();
+        if (reviewSheet != null) reviewSheet.hide();
+        expanded = true;
+    }
+
+    private String threatLine() { return notes.threatLine(observedFen, settings.on("threats")); }
+
+    /** How far the hint for the current position is revealed: null for a whole-move hint. */
+    private HintSteps.Step currentHintStep(LearnSession.Analysis analysis) {
+        if (!settings.stepHints() || analysis == null || analysis.tip() == null) return null;
+        if (!java.util.Objects.equals(hintFen, analysis.fen())) { hintFen = analysis.fen(); hintStep = 1; }
+        return HintSteps.at(analysis.fen(), analysis.tip().move(), hintStep);
+    }
+
+    private void styleGearChip() {
+        if (gearChip == null) return;
+        gearChip.setTextColor(settingsOpen ? Ui.BLUE : Ui.MUTED);
+        gearChip.setContentDescription(settingsOpen ? "Close settings" : "Settings");
+    }
+
+    /** A block of the card: its history key (null for a passing note) and the card. */
+    private record Block(String key, CoachCards.Card card) {}
+    private Block block(String key, CoachCards.Card card) {
+        // Blocks with a key are the foldable kinds: the key starts with the kind.
+        return new Block(key, key == null ? card : card.foldable(key.split(" ")[0], folded.contains(key.split(" ")[0])));
     }
 
     /**
-     * On a phone the card would soon reach the chessboard; it scrolls instead, ending above the
-     * board (or above the bottom of the screen when the dock sits below the board).
+     * The card was made larger (it may now cover the board) or smaller. While larger the board is
+     * not read: what the capture shows under it is our own card, not the game.
      */
+    private void onCardEnlarged(boolean on) {
+        cardEnlarged = on;
+        Log.i(TAG, "CARD_ENLARGED " + on);
+        main.removeCallbacks(shrinkCard);
+        if (on) main.postDelayed(shrinkCard, CARD_ENLARGED_MS);
+        else { reliable = false; observedAt = SystemClock.elapsedRealtime(); } // read afresh
+        showCurrentTip();
+    }
+
+    /** Each touch of an enlarged card keeps it enlarged a while longer. */
+    private void keepCardEnlarged() {
+        if (!cardEnlarged) return;
+        main.removeCallbacks(shrinkCard);
+        main.postDelayed(shrinkCard, CARD_ENLARGED_MS);
+    }
+
+    private final Runnable shrinkCard = () -> { if (cardArea != null) cardArea.setEnlarged(false); };
+    /** An enlarged card goes back to its size after this long untouched, and reading resumes. */
+    private static final long CARD_ENLARGED_MS = 20_000;
+    private volatile boolean cardEnlarged;
+
+    /** ‹ › and Latest above the card, for stepping through what the dock showed before. */
     private void fitCard() {
-        if (panel == null || cardScroll == null || !panel.isAttachedToWindow()) return;
-        int[] at = new int[2];
-        panel.getLocationOnScreen(at);
-        int top = at[1] + cardScroll.getTop();
-        int screen = windows.getMaximumWindowMetrics().getBounds().height();
-        BoardVision.Observation board = observedBoard;
-        // Stop above the board only when the dock sits over it; in landscape or on a tablet the
-        // board is usually beside the dock, and the card may use the full height.
-        boolean overBoard = board != null && at[0] < board.left() + board.size() && at[0] + panel.getWidth() > board.left();
-        int bottom = overBoard && board.top() > top ? board.top() - Ui.dp(this, 8) : screen - Ui.dp(this, 56);
-        cardScroll.setMaxHeight(Math.max(Ui.dp(this, 96), bottom - top - Ui.dp(this, 10)));
+        if (panel != null && cardArea != null) cardArea.fit(panel, observedBoard, windows.getMaximumWindowMetrics().getBounds().height());
     }
 
     private void styleLearnButton() {

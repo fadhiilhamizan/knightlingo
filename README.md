@@ -14,7 +14,11 @@ Android app + Chrome and Firefox extension · everything runs on your own device
 - **Tip:** reads the Duolingo chessboard, asks Stockfish for the best move, and draws an arrow on the board.
 - **Auto-play:** plays the suggested move for you, then waits for the opponent's reply.
 - **The dock:** a small translucent pill you can drag anywhere. ♞ turns Tip on and off, ▶ starts or stops Auto-play, and the coloured dot shows the state at a glance (green: tip ready, blue: Auto-play running, yellow: reading or confirming, red: error). Tap the text for the full explanation.
-- **Private:** the board is read from pixels on your device; nothing is uploaded and no images are stored.
+- **While the opponent thinks:** Hint lists their sensible moves, each with your best answer, on a small board.
+- **Learn and Review:** grades every move, names the opening, warns about threats and (optionally) marks pieces that can be won. After the game: a replay of every move with an evaluation graph, Copy PGN, Open in Lichess, and stats across games.
+- **Practice:** your own mistakes become puzzles to solve again.
+- **Settings (⚙):** step-by-step hints, engine strength, how many opponent options, threats, loose pieces, Auto-play delay, history length and text size.
+- **Private:** the board is read from pixels on your device; nothing is uploaded and no images are stored. See the [privacy policy](docs/privacy.md).
 
 | Android: home | Android: in a game |
 |---|---|
@@ -53,10 +57,11 @@ Every [release](../../releases) has:
 2. Tap **♞** to turn Tip on. On your turn an arrow shows the best move, and the dock shows it as text, e.g. `♞ b8 → c6`.
 3. Tap the text to see **why** the move is good, in plain words. Turn on **Learn** to have each of your moves graded and explained.
 4. Tap **a1** to show the board coordinates (a–h, 1–8), which Duolingo leaves out. Tap **⇄** next to your colour if it was detected wrong.
-5. Tap **▶** to start Auto-play, or **■** to stop it and play by hand.
-6. Drag the dock off the board if it is in the way. Long-press **♞** to disconnect.
+5. Tap **⚙** for the settings. Tap a block's title to fold it; ‹ › steps through earlier advice. **📊 Review** has the replay, the PGN tools, your stats and **🧩 Practise your mistakes**.
+6. Tap **▶** to start Auto-play, or **■** to stop it and play by hand.
+7. Drag the dock off the board if it is in the way. Long-press **♞** to disconnect.
 
-Screen sharing has to be approved again each time you connect; the other permissions are remembered.
+Screen sharing has to be approved again each time you connect; the other permissions are remembered. **Check for updates** on the home screen opens the latest release in your browser; the app itself has no internet permission.
 
 ## Chrome extension
 
@@ -74,8 +79,9 @@ To update, unzip the new version over the same folder and click the reload **↻
 1. Sign in at [duolingo.com](https://www.duolingo.com) and open a chess match (`duolingo.com/chess-matches`).
 2. The dock appears at the top right of the page and works exactly like the Android one: **♞** for tips, **▶** for Auto-play, drag to move it, tap the text for details.
 3. Click the toolbar icon, or long-press **♞**, to hide or show the dock.
+4. Keyboard shortcuts (Alt+Shift+): **H** Hint · **A** Auto · **L** Learn · **R** Review · **C** coordinates · **G** settings · **← →** earlier advice.
 
-The first suggestion takes a moment while the engine loads. When a pawn promotes during Auto-play, choose the promotion piece yourself.
+The first suggestion takes a moment while the engine loads. When a pawn promotes during Auto-play, Knightlingo picks the piece Stockfish wants; if Duolingo's picker is not recognised, it promotes to a queen or asks you to pick.
 
 ## Firefox add-on
 
@@ -108,7 +114,9 @@ npm test
 npm run build   # unpacked extension in extension/dist
 ```
 
-See [extension/README.md](extension/README.md) for how the extension maps onto the Android code.
+See [extension/README.md](extension/README.md) for how the extension maps onto the Android code. The opponent's options and the advice history are checked for JS/Java parity on shared fixtures: after a deliberate change, regenerate them with `node scripts/parity.mjs` (in `extension/`).
+
+**CI:** `.github/workflows/ci.yml` runs both test suites on every push and pull request. `.github/workflows/release.yml` builds a draft release when a `v*` tag is pushed, signed with the `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD` and (optionally) `KEY_ALIAS` repository secrets you add. Store texts are in [docs/store-listing.md](docs/store-listing.md).
 
 ## Credits
 

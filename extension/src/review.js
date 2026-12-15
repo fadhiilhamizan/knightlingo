@@ -1,8 +1,10 @@
 // The end-of-game review card: accuracy, how the moves split over the grades, and the moves most
 // worth studying with what Stockfish preferred. Opens next to the dock, never on top of it.
+import { Chess } from 'chess.js';
 import { GRADES, formatScore, moveWords } from './coach.js';
 import { miniBoard, ARROW_COLORS } from './miniboard.js';
 import { render, mount } from './dom.js';
+import { evalPath } from './gamerecord.js';
 
 const TONES = { green: '#58cc02', yellow: '#ffc800', red: '#ff4b4b' };
 const KIND_COLORS = { best: '#58cc02', good: '#89e219', inaccuracy: '#ffc800', mistake: '#ff9600', blunder: '#ff4b4b' };
@@ -46,6 +48,16 @@ h2 { margin: 0; font-size: 16px; }
 .move .better b { color: #58cc02; }
 .opponent .top { display: flex; justify-content: space-between; gap: 8px; }
 .opponent .better { color: #c4d0d6; font-size: 12px; margin-top: 2px; }
+.replay .nav { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+.replay .nav button, .tools button { all: unset; cursor: pointer; padding: 4px 10px; border-radius: 10px; background: rgba(255, 255, 255, .08); }
+.replay .nav button:hover, .tools button:hover { background: rgba(255, 255, 255, .16); }
+.replay .nav button[disabled] { opacity: .35; cursor: default; }
+.replay .nav .where { flex: 1; text-align: center; font-size: 12px; }
+.replay .graph { display: block; width: 100%; height: 56px; cursor: pointer; border-radius: 8px; background: rgba(255, 255, 255, .04); }
+.replay .why { color: #c4d0d6; font-size: 12px; margin-top: 4px; }
+.tools { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.tools .done { color: #58cc02; font-size: 12px; align-self: center; }
+.stats .better { color: #c4d0d6; font-size: 12px; margin: 2px 0 6px; }
 .empty { color: #c4d0d6; padding: 10px; border-radius: 12px; background: rgba(255, 255, 255, .05); }
 `;
 
@@ -63,7 +75,81 @@ function opponentSection(opponent) {
       ` · better ${worst.bestSan}`]];
 }
 
-export function createReviewCard({ anchor }) {
+const GRAPH_W = 268, GRAPH_H = 56;
+
+/**
+ * The replay: the board after each move with the move played (red when it was a mistake) and the
+ * better move (green), the evaluation graph (tap it to jump), and the PGN tools.
+ * {@code game} is a GameRecord; {@code graded} the graded moves of both sides; {@code ply} the
+ * move shown (0 = the start); {@code go(ply)} moves the replay; {@code copied} after Copy PGN.
+ */
+function replaySection(game, graded, ply, go, copied, onCopy, onLichess) {
+  const positions = game.positions();
+  if (positions.length < 2) return null;
+  const last = positions.length - 1;
+  const move = ply > 0 ? game.moves[ply - 1] : null;
+  const entry = move && graded.find((m) => m.fen === move.before && m.uci === move.uci);
+  const arrows = [];
+  if (move) arrows.push({ from: move.uci.slice(0, 2), to: move.uci.slice(2, 4), color: entry && entry.kind !== 'best' && entry.kind !== 'good' ? ARROW_COLORS.played : '#1cb0f6' });
+  if (entry && entry.bestUci && entry.bestUci !== move.uci && entry.kind !== 'best') arrows.push({ from: entry.bestUci.slice(0, 2), to: entry.bestUci.slice(2, 4), color: ARROW_COLORS.better });
+  const whiteBottom = graded.length ? graded[0].whiteBottom !== false : true;
+  const evals = game.evals();
+  const x = last ? (ply / last) * GRAPH_W : 0;
+  const label = move ? `${move.before.split(' ')[5]}${move.color === 'w' ? '.' : '…'} ${move.san}` : 'Start';
+  const jump = (event) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    go(Math.round(((event.clientX - box.left) / box.width) * last));
+  };
+  return ['div', { class: 'replay' },
+    ['div', { class: 'section' }, 'Replay · every move'],
+    ['svg', { class: 'graph', viewBox: `0 0 ${GRAPH_W} ${GRAPH_H}`, preserveAspectRatio: 'none', role: 'img',
+      'aria-label': 'Evaluation graph: up is good for White. Tap to jump to a move.', on: { click: jump } },
+      ['rect', { x: 0, y: 0, width: GRAPH_W, height: GRAPH_H / 2, fill: 'rgba(255,255,255,.06)' }],
+      ['line', { x1: 0, y1: GRAPH_H / 2, x2: GRAPH_W, y2: GRAPH_H / 2, stroke: '#52656d', 'stroke-width': 1 }],
+      ['path', { d: evalPath(evals, GRAPH_W, GRAPH_H), fill: 'none', stroke: '#fff', 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke' }],
+      ...graded.filter((m) => m.kind === 'mistake' || m.kind === 'blunder').map((m) => {
+        const index = game.moves.findIndex((g) => g.before === m.fen && g.uci === m.uci);
+        return index >= 0 && ['circle', { cx: ((index + 1) / last) * GRAPH_W, cy: 5, r: 3.5, fill: KIND_COLORS[m.kind] }];
+      }),
+      ['line', { x1: x, y1: 0, x2: x, y2: GRAPH_H, stroke: '#1cb0f6', 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke' }]],
+    ['div', { class: 'nav' },
+      ['button', { 'aria-label': 'First move', disabled: ply === 0, on: { click: () => go(0) } }, '⏮'],
+      ['button', { 'aria-label': 'Previous move', disabled: ply === 0, on: { click: () => go(ply - 1) } }, '‹'],
+      ['span', { class: 'where' }, label, entry ? ['span', { style: `color:${KIND_COLORS[entry.kind]}` }, ` ${GRADES[entry.kind].icon} ${GRADES[entry.kind].label}`] : '',
+        ['br'], ['small', { style: 'color:#93a5ad' }, `${ply} / ${last}`]],
+      ['button', { 'aria-label': 'Next move', disabled: ply === last, on: { click: () => go(ply + 1) } }, '›'],
+      ['button', { 'aria-label': 'Last move', disabled: ply === last, on: { click: () => go(last) } }, '⏭']],
+    ['div', { class: 'board' }, miniBoard(move ? move.before : positions[0], { whiteBottom, size: 268, arrows })],
+    entry && entry.kind !== 'best' && entry.kind !== 'good' && entry.bestUci
+      ? ['div', { class: 'why' }, 'Better: ', ['b', { style: 'color:#58cc02' }, moveWords(entry.fen, entry.bestUci)]] : null,
+    ['div', { class: 'tools' },
+      ['button', { on: { click: onCopy } }, '📋 Copy PGN'],
+      ['button', { on: { click: onLichess } }, '🔍 Open in Lichess'],
+      copied ? ['span', { class: 'done' }, copied] : null]];
+}
+
+/** Across games: the average, the trend, a sparkline of the last games, and the practice button. */
+function statsSection(extras, onPractise) {
+  const { stats, puzzles } = extras || {};
+  if (!stats && !puzzles) return null;
+  const parts = [['div', { class: 'section' }, 'All your games']];
+  if (stats) {
+    const trend = stats.trend === null ? '' : stats.trend > 0 ? ` · ▲ ${stats.trend}% lately` : stats.trend < 0 ? ` · ▼ ${-stats.trend}% lately` : ' · steady lately';
+    parts.push(['div', `${stats.games} game${stats.games > 1 ? 's' : ''} · ${stats.average}% average${trend}`]);
+    parts.push(['div', { class: 'better' }, `${stats.perGame} mistakes a game` + (stats.favourite ? ` · most played: ${stats.favourite}` : '')]);
+    if (stats.recent.length >= 2) {
+      const w = 268, h = 28, step = w / (stats.recent.length - 1);
+      const points = stats.recent.map((a, i) => `${(i * step).toFixed(1)},${(h - (a / 100) * h).toFixed(1)}`).join(' ');
+      parts.push(['svg', { viewBox: `0 0 ${w} ${h}`, width: '100%', height: h, preserveAspectRatio: 'none', role: 'img',
+        'aria-label': `Accuracy of your last ${stats.recent.length} games` },
+        ['polyline', { points, fill: 'none', stroke: '#58cc02', 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke' }]]);
+    }
+  }
+  if (puzzles) parts.push(['div', { class: 'tools' }, ['button', { on: { click: onPractise } }, `🧩 Practise your mistakes (${puzzles})`]]);
+  return ['div', { class: 'stats' }, ...parts];
+}
+
+export function createReviewCard({ anchor, extras = () => null, onPractise = () => {} }) {
   const host = document.createElement('knightlingo-review');
   const root = host.attachShadow({ mode: 'closed' });
   root.append(render([['style', CSS], ['div', { class: 'card', hidden: true, role: 'dialog', 'aria-label': 'Game review' }]]));
@@ -90,6 +176,7 @@ export function createReviewCard({ anchor }) {
     card.style.maxHeight = (vh - top - 16) + 'px';
   }
   const onResize = () => { if (!card.hidden) place(); };
+  let shown = null, ply = 0, copied = '';
   window.addEventListener('resize', onResize);
 
   return {
@@ -100,8 +187,22 @@ export function createReviewCard({ anchor }) {
      * @param summary the player's graded moves (Review.summary())
      * @param opponent the opponent's, graded in Learn mode too; optional
      * @param title 'Game review' by default, 'Previous game' for the last finished one
+     * @param game the GameRecord, for the replay, graph and PGN; optional
+     * @param graded both sides' graded moves, for the replay's grades
      */
-    show(summary, finished, opponent = null, title = 'Game review') {
+    show(summary, finished, opponent = null, title = 'Game review', game = null, graded = []) {
+      shown = { summary, finished, opponent, title, game, graded };
+      ply = game ? game.moves.length : 0;
+      copied = '';
+      draw();
+      card.hidden = false;
+      place();
+    },
+  };
+
+  function draw() {
+    const { summary, finished, opponent, title, game, graded } = shown;
+    {
       const header = ['header',
         ['div', { class: 'titles' }, ['h2', title],
           ['div', { class: 'sub' }, `${finished ? 'Game over' : 'So far'} · ${summary.total} of your moves graded`]],
@@ -137,9 +238,25 @@ export function createReviewCard({ anchor }) {
           ['div', { class: 'split' }, ...split], ['div', { class: 'counts' }, ...counts],
           ['div', { class: 'section' }, 'Moves to learn from · tap to see the board'], worst];
       }
-      mount(card, [header, content, opponentSection(opponent)]);
-      card.hidden = false;
-      place();
-    },
-  };
+      const replay = game && replaySection(game, graded, ply, (next) => { ply = Math.max(0, Math.min(game.moves.length, next)); draw(); }, copied,
+        () => {
+          navigator.clipboard.writeText(game.pgn(finished ? resultOf(game) : '*'))
+            .then(() => { copied = 'Copied'; draw(); }, () => { copied = 'Copy failed'; draw(); });
+        },
+        () => { window.open(game.lichessUrl(), '_blank', 'noopener'); });
+      mount(card, [header, content, replay, opponentSection(opponent), statsSection(extras(), onPractise)]);
+    }
+  }
+}
+
+/** The PGN result of a finished game, from its last position. */
+function resultOf(game) {
+  const last = game.positions().pop();
+  if (!last) return '*';
+  try {
+    const board = new Chess(last);
+    if (board.isCheckmate()) return board.turn() === 'w' ? '0-1' : '1-0';
+    if (board.isDraw() || board.isStalemate()) return '1/2-1/2';
+  } catch { /* not a position chess.js can load */ }
+  return '*';
 }

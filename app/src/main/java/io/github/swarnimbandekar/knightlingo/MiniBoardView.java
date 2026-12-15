@@ -42,6 +42,16 @@ final class MiniBoardView extends View {
         invalidate();
     }
 
+    /** The square under a point of this view ("e4"), for a puzzle board. */
+    String squareAt(float px, float py) {
+        if (diagram == null || getWidth() == 0) return null;
+        float cell = getWidth() / 8f;
+        int col = (int) (px / cell), row = (int) (py / cell);
+        if (col < 0 || col > 7 || row < 0 || row > 7) return null;
+        int file = diagram.whiteBottom() ? col : 7 - col, rank = diagram.whiteBottom() ? 7 - row : row;
+        return "" + (char) ('a' + file) + (char) ('1' + rank);
+    }
+
     static int color(String tone) {
         return switch (tone == null ? "" : tone) {
             case "green" -> Ui.GREEN;
@@ -90,6 +100,13 @@ final class MiniBoardView extends View {
             canvas.drawRect(left, top, left + cell, top + cell, paint);
         }
         paint.setAlpha(255);
+        if (diagram.selected() != null) {
+            paint.setColor(Ui.BLUE);
+            paint.setAlpha(140);
+            float left = x(diagram.selected(), cell), top = y(diagram.selected(), cell);
+            canvas.drawRect(left, top, left + cell, top + cell, paint);
+            paint.setAlpha(255);
+        }
         // Coordinates along the edges, small, for players who want to learn them.
         paint.setTypeface(Ui.weight(700));
         paint.setTextSize(cell * .24f);

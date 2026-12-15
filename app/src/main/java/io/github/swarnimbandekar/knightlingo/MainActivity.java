@@ -33,7 +33,12 @@ public final class MainActivity extends Activity {
     private enum Pending { NONE, OVERLAY, TOUCH, NOTIFICATION }
     private final Handler handler = new Handler(Looper.getMainLooper());
     private TextView overlayStatus, touchStatus, notificationStatus, screenStatus, setupHint, progressLabel;
+    /** "Open ›" on each permission row that still needs the user, and the rows themselves. */
+    private TextView overlayAction, touchAction, notificationAction, restrictedNote;
+    private LinearLayout overlayRow, touchRow, notificationRow;
     private View progressFill;
+    /** The latest release; the app checks no version online itself. */
+    private static final String RELEASES = "https://github.com/fadhiilhamizan/knightlingo/releases/latest";
     private Button startButton, manualButton;
     private Pending pending = Pending.NONE;
     private boolean preparing, prepareTouch, resumed, captureRequested;
@@ -87,9 +92,22 @@ public final class MainActivity extends Activity {
         touchStatus = Ui.text(this, "", 15, Ui.TEXT, false);
         notificationStatus = Ui.text(this, "", 15, Ui.MUTED, false);
         screenStatus = Ui.text(this, "", 14, Ui.MUTED, false);
-        Ui.add(status, overlayStatus, 16);
-        Ui.add(status, touchStatus, 10);
-        Ui.add(status, notificationStatus, 10);
+        // Each permission row opens its own settings page when tapped: the setup button goes through
+        // them in order, these let one be fixed on its own.
+        overlayAction = actionLabel();
+        touchAction = actionLabel();
+        notificationAction = actionLabel();
+        overlayRow = permissionRow(overlayStatus, overlayAction, this::openOverlaySettings);
+        touchRow = permissionRow(touchStatus, touchAction, this::openAccessibilitySettings);
+        notificationRow = permissionRow(notificationStatus, notificationAction, this::openNotificationSettings);
+        Ui.add(status, overlayRow, 16);
+        Ui.add(status, touchRow, 8);
+        restrictedNote = Ui.text(this, "Knightlingo Auto-play greyed out or blocked? Tap here, then ⋮ → Allow restricted settings, "
+                + "and try Accessibility again.", 12, Ui.MUTED, false);
+        restrictedNote.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), 0);
+        restrictedNote.setOnClickListener(view -> openAppInfo());
+        Ui.add(status, restrictedNote, 4);
+        Ui.add(status, notificationRow, 8);
         Ui.add(status, screenStatus, 14);
         Ui.add(content, status, 20);
 
@@ -146,7 +164,84 @@ public final class MainActivity extends Activity {
                 13, Ui.MUTED, false);
         footer.setTypeface(Ui.weight(500));
         Ui.add(content, footer, 18);
+        // Updates: the app has no internet permission, so it opens the latest release in the
+        // browser, where its version can be compared with the one shown here.
+        Button updates = Ui.button(this, "Check for updates", false);
+        updates.setOnClickListener(view -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(RELEASES)));
+            } catch (android.content.ActivityNotFoundException error) {
+                android.widget.Toast.makeText(this, "No browser found. Visit " + RELEASES, android.widget.Toast.LENGTH_LONG).show();
+            }
+        });
+        Ui.add(content, updates, 16);
+        TextView updateNote = Ui.text(this, "You have v" + versionName() + ". This opens the latest release on GitHub; "
+                + "Knightlingo itself never goes online.", 12, Ui.MUTED, false);
+        updateNote.setGravity(Gravity.CENTER_HORIZONTAL);
+        Ui.add(content, updateNote, 6);
         setContentView(scroll);
+    }
+
+    private TextView actionLabel() {
+        TextView action = Ui.text(this, "Open ›", 13, Ui.BLUE, true);
+        action.setIncludeFontPadding(false);
+        return action;
+    }
+
+    private LinearLayout permissionRow(TextView label, TextView action, Runnable open) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
+        row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(-2, -2);
+        actionParams.leftMargin = Ui.dp(this, 10);
+        row.addView(action, actionParams);
+        row.setOnClickListener(view -> open.run());
+        return row;
+    }
+
+    /** A row that needs the user gets an outline and "Open ›"; a ready one is plain and not tappable. */
+    private void styleRow(LinearLayout row, TextView action, boolean needed) {
+        GradientDrawable outline = Ui.background(Ui.BG, 12, this);
+        outline.setStroke(Ui.dp(this, 1), needed ? Ui.BLUE : Ui.LINE);
+        row.setBackground(outline);
+        row.setClickable(needed);
+        action.setVisibility(needed ? View.VISIBLE : View.GONE);
+    }
+
+    private void openSettings(Intent intent, String fallback) {
+        try {
+            startActivity(intent);
+        } catch (android.content.ActivityNotFoundException error) {
+            try {
+                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+            } catch (android.content.ActivityNotFoundException ignored) {
+                // nothing to open
+            }
+        }
+        if (fallback != null) Toast.makeText(this, fallback, Toast.LENGTH_LONG).show();
+    }
+
+    private void openOverlaySettings() {
+        openSettings(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())),
+                "Turn on ‘Display over other apps’ for Knightlingo.");
+    }
+
+    /** Android opens only the Accessibility list, never one service in it: say where to look. */
+    private void openAccessibilitySettings() {
+        openSettings(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
+                "Installed apps (or Downloaded apps) → Knightlingo Auto-play → turn it on.");
+    }
+
+    private void openNotificationSettings() {
+        openSettings(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()),
+                "Allow notifications for Knightlingo.");
+    }
+
+    private void openAppInfo() {
+        openSettings(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())),
+                "Tap ⋮ (top right) → Allow restricted settings, then turn on Knightlingo Auto-play in Accessibility.");
     }
 
     private String versionName() {
@@ -238,8 +333,13 @@ public final class MainActivity extends Activity {
         overlayStatus.setTextColor(overlay ? Ui.GREEN : Ui.TEXT);
         touchStatus.setText(touch ? connected ? "✓ Auto-play touch · Ready" : "◌ Auto-play touch · Allowed, connecting" : "○ Auto-play touch · Permission needed");
         touchStatus.setTextColor(touch && connected ? Ui.GREEN : Ui.TEXT);
-        notificationStatus.setText(checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        boolean notifications = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+        notificationStatus.setText(notifications
                 ? "✓ Status notifications · Allowed" : "○ Status notifications · Off (connection still available)");
+        styleRow(overlayRow, overlayAction, !overlay);
+        styleRow(touchRow, touchAction, !touch);
+        styleRow(notificationRow, notificationAction, !notifications);
+        restrictedNote.setVisibility(touch ? View.GONE : View.VISIBLE);
         int ready = (overlay ? 1 : 0) + (touch && connected ? 1 : 0) + (TipService.running ? 1 : 0);
         ((LinearLayout.LayoutParams) progressFill.getLayoutParams()).weight = ready;
         progressFill.requestLayout();

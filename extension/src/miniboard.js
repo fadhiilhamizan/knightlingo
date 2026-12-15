@@ -24,7 +24,7 @@ function pieces(fen) {
  * @param fen the position to draw
  * @param options {whiteBottom = true, size = 240, arrows = [{from, to, color}]}
  */
-export function miniBoard(fen, { whiteBottom = true, size = 240, arrows = [] } = {}) {
+export function miniBoard(fen, { whiteBottom = true, size = 240, arrows = [], selected = null, clickable = false } = {}) {
   const cell = size / 8;
   const id = `kl${++serial}`; // marker ids must be unique among the boards on the page
   const at = (square) => {
@@ -42,6 +42,10 @@ export function miniBoard(fen, { whiteBottom = true, size = 240, arrows = [] } =
   for (const arrow of arrows) {
     const { x, y } = at(arrow.from);
     parts.push(['rect', { x, y, width: cell, height: cell, fill: arrow.color, opacity: 0.35 }]);
+  }
+  if (selected) {
+    const { x, y } = at(selected);
+    parts.push(['rect', { x, y, width: cell, height: cell, fill: '#1cb0f6', opacity: 0.55 }]);
   }
   // Coordinates along the edges, small, for players who want to learn them.
   for (let i = 0; i < 8; i++) {
@@ -70,6 +74,16 @@ export function miniBoard(fen, { whiteBottom = true, size = 240, arrows = [] } =
     parts.push(['line', { x1, y1, x2: ex, y2: ey, stroke: arrow.color, 'stroke-width': cell * 0.2,
       'stroke-linecap': 'round', opacity: 0.9, 'marker-end': `url(#${id}h${i})` }]);
   });
+  // A puzzle board: every square answers a click with the action "square:e4" (dock.js handles it).
+  if (clickable) {
+    for (let file = 0; file < 8; file++) {
+      for (let rank = 1; rank <= 8; rank++) {
+        const square = 'abcdefgh'[file] + rank, { x, y } = at(square);
+        parts.push(['rect', { x, y, width: cell, height: cell, fill: 'transparent', style: 'cursor:pointer', 'data-action': 'square:' + square,
+          role: 'button', 'aria-label': square }]);
+      }
+    }
+  }
   return ['svg', { xmlns: 'http://www.w3.org/2000/svg', viewBox: `0 0 ${size} ${size}`, width: size, height: size,
     style: 'display:block;border-radius:8px;font-family:Nunito,system-ui,sans-serif;font-weight:700' }, ...parts];
 }

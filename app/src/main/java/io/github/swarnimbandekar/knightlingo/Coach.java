@@ -122,6 +122,16 @@ final class Coach {
         }
     }
 
+    /** The position after a legal UCI move, or null when the move cannot be played. */
+    static String after(String fen, String uci) {
+        Board board;
+        try { board = board(fen); } catch (RuntimeException error) { return null; }
+        Move move = parse(board, uci);
+        if (move == null) return null;
+        board.doMove(move);
+        return board.getFen();
+    }
+
     /** Winning chances in -1..1 for the side the score belongs to. */
     static double winChance(StockfishEngine.Score score) {
         if (score == null) return 0;
@@ -139,7 +149,10 @@ final class Coach {
         if (score == null) return "?";
         if (score.isMate()) return score.mate() == 0 ? "#" : "#" + score.mate();
         double pawns = score.cp() / 100.0;
-        return (pawns > 0 ? "+" : "") + String.format(java.util.Locale.ROOT, "%.1f", pawns);
+        // Rounded like JavaScript's toFixed (half up on the exact binary value: -35 cp is "-0.3"),
+        // so the app and the extension show the same numbers.
+        String digits = new java.math.BigDecimal(Math.abs(pawns)).setScale(1, java.math.RoundingMode.HALF_UP).toPlainString();
+        return (pawns > 0 ? "+" : pawns < 0 ? "-" : "") + digits;
     }
 
     /**

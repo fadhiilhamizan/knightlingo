@@ -15,9 +15,13 @@ async function ensureEngineHost() {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (message.type === 'cancel' && !message.target) {
+    chrome.runtime.sendMessage({ target: 'offscreen', type: 'cancel', fen: message.fen }).then(respond, () => respond({ cancelled: false }));
+    return true;
+  }
   if (message.type !== 'analyze' || message.target) return false;
   ensureEngineHost()
-    .then(() => chrome.runtime.sendMessage({ target: 'offscreen', type: 'analyze', fen: message.fen }))
+    .then(() => chrome.runtime.sendMessage({ target: 'offscreen', type: 'analyze', fen: message.fen, multipv: message.multipv, movetime: message.movetime }))
     .then((result) => respond(result || { error: 'No engine response' }))
     .catch((error) => respond({ error: String(error && error.message || error) }));
   return true;

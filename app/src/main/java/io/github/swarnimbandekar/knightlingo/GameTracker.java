@@ -37,6 +37,12 @@ final class GameTracker {
     String sideSource;
     /** Evidence collected against whiteBottom since the last evidence for it. */
     private int against;
+    /**
+     * Every position of the game being followed, oldest first. Duolingo's game review steps back
+     * and forth through them; a partly covered review board is matched against these.
+     */
+    private final List<String> history = new ArrayList<>();
+    private static final int HISTORY_LIMIT = 600;
     /** The last stable, fully read board, in screen order: pawn steps are measured against it. */
     private char[] lastStable;
     private int lastSelected = -1;
@@ -61,17 +67,24 @@ final class GameTracker {
         stableCount = raw.equals(pending) ? stableCount + 1 : 1;
         pending = raw;
         if (stableCount < 2) { lastEvent = "unstable"; return false; }
-        if (stableCount == 2 && board != null && observation.certain()
+        String earlier = board == null ? null : earlierPosition(observation);
+        if (stableCount == 2 && board != null && observation.certain() && earlier == null
                 && pieceCount(observation.cells()) > pieceCount(placement(board).toCharArray())) {
             // More pieces than the game being followed has left: a new game (a level may start from any
             // position, and with either colour), so nothing from the old one carries over.
             board = null; sideSource = null; against = 0;
+            history.clear();
         }
-        if (weigh(observation, stableCount == 2)) return true;
+        if (weigh(observation, stableCount == 2)) { remember(); return true; }
         if (board != null) {
             if (observation.matches(placement(board), whiteBottom)) { desync = 0; lastEvent = "same"; return true; }
             String matched = findSuccessor(board, observation, whiteBottom);
-            if (matched != null) { board.loadFromFen(matched); desync = 0; lastEvent = "successor"; return true; }
+            if (matched != null) { board.loadFromFen(matched); desync = 0; lastEvent = "successor"; remember(); return true; }
+            if (earlier != null) {
+                // A position from earlier in this game (the game review): go back to it as it was.
+                board.loadFromFen(earlier); desync = 0; lastEvent = "history";
+                return true;
+            }
         }
         // Starting or rebuilding a game needs every square; a partial read only follows legal moves.
         if (!observation.certain()) { lastEvent = "uncertain-no-start"; return false; }
@@ -100,6 +113,8 @@ final class GameTracker {
                 if (cold && sideSource == null) { sideSource = "guess"; against = 0; }
                 board = rebuilt; whiteBottom = side; desync = 0;
                 lastEvent = cold ? "midgame" : "rebuild";
+                if (cold) history.clear();
+                remember();
                 return true;
             }
             if (cold) { lastEvent = side == null ? "midgame-side-unclear" : "midgame-turn-unclear"; return false; }
@@ -110,6 +125,35 @@ final class GameTracker {
 
     private void startFrom(Board start, boolean direction) {
         board = start; whiteBottom = direction; sideSource = "start"; against = 0;
+        history.clear();
+        remember();
+    }
+
+    private void remember() {
+        if (board == null) return;
+        String fen = board.getFen();
+        if (!history.isEmpty() && history.get(history.size() - 1).equals(fen)) return;
+        history.add(fen);
+        if (history.size() > HISTORY_LIMIT) history.remove(0);
+    }
+
+    /**
+     * The newest earlier position of this game that the board shows, other than the current one or
+     * the opening ones;
+     * null when none fits or, with unconfirmed squares, when two different positions would.
+     */
+    private String earlierPosition(BoardVision.Observation observation) {
+        String current = placement(board), found = null;
+        // The game's first position and move 1 are left out: a new game (or the same level again)
+        // starts there, and must still be seen as one.
+        for (int i = history.size() - 1; i >= 1; i--) {
+            String fen = history.get(i), placed = fen.split(" ")[0];
+            if (fen.endsWith(" 1")) continue;
+            if (placed.equals(current) || !observation.matches(placed, whiteBottom)) continue;
+            if (found == null) { found = fen; if (observation.certain()) break; }
+            else if (!found.split(" ")[0].equals(placed)) return null;
+        }
+        return found;
     }
 
     /**

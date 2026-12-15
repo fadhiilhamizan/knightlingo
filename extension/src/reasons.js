@@ -389,3 +389,47 @@ export function problemsWith(fen, uci, reply = '') {
   }
   return problems.slice(0, 3);
 }
+
+// ---- What the board shows the player (Settings → Threats, Loose pieces) ----------------------
+
+const uciOf = (move) => move.from + move.to + (move.promotion || '');
+
+/**
+ * The pieces that can be won where they stand, for both sides: attacked and not protected, or
+ * attacked by something worth less. [{square, color, type}], file by file from a1. Kings never count.
+ */
+export function looseSquares(fen) {
+  const board = load(fen);
+  if (!board) return [];
+  return ALL.filter((sq) => loose(board, sq)).map((sq) => ({ square: sq, color: board.get(sq).color, type: board.get(sq).type }));
+}
+
+/**
+ * What the side not to move threatens, if it could move again: {kind: 'mate' | 'material', uci,
+ * text} or null. A mate in one comes first, then the capture that wins the most (ties: the more
+ * valuable piece, then the move's letters), so the Android version picks the same one.
+ */
+export function threatOf(fen) {
+  const board = load(fen);
+  const passed = board && passTurn(board);
+  if (!passed) return null;
+  const me = board.turn();
+  const moves = passed.moves({ verbose: true }).sort((a, b) => (uciOf(a) < uciOf(b) ? -1 : 1));
+  for (const move of moves) {
+    passed.move(move);
+    const mate = passed.isCheckmate();
+    passed.undo();
+    if (mate) return { kind: 'mate', uci: uciOf(move), text: `Threat of checkmate: ${describe(move)}.` };
+  }
+  let best = null;
+  for (const move of moves) {
+    if (!move.captured) continue;
+    const defended = board.attackers(move.to, me).length > 0;
+    const gain = defended ? VALUE[move.captured] - VALUE[move.piece] : VALUE[move.captured];
+    if (gain < 1) continue;
+    if (!best || gain > best.gain || (gain === best.gain && VALUE[move.captured] > VALUE[best.move.captured])) best = { move, gain, defended };
+  }
+  if (!best) return null;
+  return { kind: 'material', uci: uciOf(best.move),
+    text: `Threat: ${describe(best.move)}${best.defended ? ', winning material' : ', which is unprotected'}.` };
+}

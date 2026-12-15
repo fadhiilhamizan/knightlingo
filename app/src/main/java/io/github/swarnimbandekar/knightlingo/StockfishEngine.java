@@ -7,6 +7,8 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
@@ -22,13 +24,22 @@ final class StockfishEngine implements Closeable {
         static Score mateIn(int moves) { return new Score(0, moves); }
         boolean isMate() { return mate != null; }
     }
-    /** {@code score} is null when the engine reported none. */
-    record Result(String move, String variation, int depth, Score score) {
-        Result(String move, String variation, int depth) { this(move, variation, depth, null); }
+    /** One of a MultiPV search's best lines: its first move, the whole line and its score. */
+    record Line(String move, String variation, Score score, int depth) {}
+    /**
+     * {@code score} is null when the engine reported none. {@code lines} holds the best few lines
+     * of a MultiPV search, best first, and is null for an ordinary one.
+     */
+    record Result(String move, String variation, int depth, Score score, List<Line> lines) {
+        Result(String move, String variation, int depth, Score score) { this(move, variation, depth, score, null); }
+        Result(String move, String variation, int depth) { this(move, variation, depth, null, null); }
     }
-    /** What one {@code info} line adds to a search in progress. */
-    record Info(int depth, String variation, Score score) {}
+    /** What one {@code info} line adds to a search in progress; {@code rank} is its MultiPV number. */
+    record Info(int depth, String variation, Score score, int rank) {
+        Info(int depth, String variation, Score score) { this(depth, variation, score, 1); }
+    }
     private static final Pattern SCORE = Pattern.compile(" score (cp|mate) (-?\\d+)");
+    private static final Pattern RANK = Pattern.compile(" multipv (\\d+)");
     private final LinkedBlockingQueue<String> lines = new LinkedBlockingQueue<>(1024);
     private final Process process;
     private final OutputStreamWriter input;
@@ -62,26 +73,50 @@ final class StockfishEngine implements Closeable {
         }
     }
 
-    Result analyze(String fen) throws IOException, InterruptedException {
+    Result analyze(String fen) throws IOException, InterruptedException { return analyze(fen, 1, 1000); }
+    Result analyze(String fen, int multipv) throws IOException, InterruptedException { return analyze(fen, multipv, 1000); }
+
+    /**
+     * Searches one position. {@code multipv} > 1 also returns the best few lines (the opponent's
+     * options, as extension/src/engine.js); they share the time, so such a search runs a little longer.
+     */
+    Result analyze(String fen, int multipv, int movetime) throws IOException, InterruptedException {
         lines.clear();
+        int ms = multipv > 1 ? movetime * 3 / 2 : movetime;
+        command("setoption name MultiPV value " + multipv);
         command("position fen " + fen);
-        command("go movetime 1000");
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
-        String variation = "";
-        int depth = 0;
-        Score score = null;
+        command("go movetime " + ms);
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(ms + 8000L);
+        List<Info> infos = new ArrayList<>();
         while (!closed && System.nanoTime() < deadline) {
             String line = lines.poll(200, TimeUnit.MILLISECONDS);
             if (line == null) continue;
-            if (line.startsWith("bestmove ")) return new Result(line.split(" ")[1], variation, depth, score);
-            Info info = parseInfo(line);
-            if (info != null) {
-                depth = info.depth();
-                variation = info.variation();
-                if (info.score() != null) score = info.score();
+            if (line.startsWith("bestmove ")) {
+                List<Line> best = collectLines(infos);
+                Line top = best.isEmpty() ? new Line("", "", null, 0) : best.get(0);
+                return new Result(line.split(" ")[1], top.variation(), top.depth(), top.score(), multipv > 1 ? best : null);
             }
+            Info info = parseInfo(line);
+            if (info != null) infos.add(info);
         }
         throw new IOException("Stockfish search timed out");
+    }
+
+    /**
+     * The lines of a search, best first: each rank's last exact line, keeping only ranks searched
+     * to (nearly) the full depth, so a shallow line never sits beside deep ones.
+     */
+    static List<Line> collectLines(List<Info> infos) {
+        java.util.TreeMap<Integer, Info> byRank = new java.util.TreeMap<>();
+        for (Info info : infos) if (info != null) byRank.put(info.rank(), info);
+        int deepest = 0;
+        for (Info info : byRank.values()) deepest = Math.max(deepest, info.depth());
+        List<Line> found = new ArrayList<>();
+        for (Info info : byRank.values()) {
+            if (info.depth() < deepest - 1 || info.variation().isEmpty()) continue;
+            found.add(new Line(info.variation().split(" ")[0], info.variation(), info.score(), info.depth()));
+        }
+        return found;
     }
 
     /**
@@ -99,10 +134,19 @@ final class StockfishEngine implements Closeable {
             int value = Integer.parseInt(found.group(2));
             score = found.group(1).equals("cp") ? Score.centipawns(value) : Score.mateIn(value);
         }
-        return new Info(depth, line.substring(line.indexOf(" pv ") + 4), score);
+        Matcher rank = RANK.matcher(line);
+        return new Info(depth, line.substring(line.indexOf(" pv ") + 4).trim(), score, rank.find() ? Integer.parseInt(rank.group(1)) : 1);
     }
 
-    private void command(String line) throws IOException {
+    /**
+     * Ends the search in progress early (from any thread): Stockfish answers with its best move so
+     * far, so the waiting {@link #analyze} returns at once with a shallower result.
+     */
+    void stop() {
+        try { command("stop"); } catch (IOException ignored) { }
+    }
+
+    private synchronized void command(String line) throws IOException {
         if (closed) throw new IOException("Engine closed");
         input.write(line + "\n");
         input.flush();

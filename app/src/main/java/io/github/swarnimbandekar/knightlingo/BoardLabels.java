@@ -18,6 +18,8 @@ final class BoardLabels {
     /** Where a label sits inside its square, as fractions of a square: {x, y, width, height}. */
     static final float[] RANK_BOX = {0.05f, 0.05f, 0.19f, 0.22f};
     static final float[] FILE_BOX = {0.74f, 0.68f, 0.19f, 0.24f};
+    /** Settings → Loose pieces: the dot in a square's top-right corner (extension/src/markers.js MARK_BOX). */
+    static final float[] MARK_BOX = {0.76f, 0.05f, 0.18f, 0.18f};
     /** Where, across the square, a masked box takes its colour from: beside the box, in the same square. */
     private static final float RANK_FILL_X = 0.025f, FILE_FILL_X = 0.965f;
 
@@ -48,6 +50,35 @@ final class BoardLabels {
             boxes.add(new Box(fx - margin, fy - margin, fx + FILE_BOX[2] * cell + margin, fy + FILE_BOX[3] * cell + margin, left + (i + FILE_FILL_X) * cell));
             float rx = left + RANK_BOX[0] * cell, ry = top + (i + RANK_BOX[1]) * cell;
             boxes.add(new Box(rx - margin, ry - margin, rx + RANK_BOX[2] * cell + margin, ry + RANK_BOX[3] * cell + margin, left + RANK_FILL_X * cell));
+        }
+        return boxes;
+    }
+
+    /** A loose-piece dot to draw: its centre and radius in the board's coordinates, and whether it is the player's piece. */
+    record Dot(float x, float y, float radius, boolean mine) {}
+
+    /** The dots for the given squares ("e4") of a board; {@code mine} tells the player's pieces apart. */
+    static List<Dot> dots(float left, float top, float size, boolean whiteBottom, List<String> squares, List<Boolean> mine) {
+        float cell = size / 8f;
+        List<Dot> dots = new ArrayList<>();
+        for (int i = 0; i < squares.size(); i++) {
+            int file = squares.get(i).charAt(0) - 'a', rank = squares.get(i).charAt(1) - '1';
+            int column = whiteBottom ? file : 7 - file, row = whiteBottom ? 7 - rank : rank;
+            dots.add(new Dot(left + (column + MARK_BOX[0] + MARK_BOX[2] / 2) * cell, top + (row + MARK_BOX[1] + MARK_BOX[3] / 2) * cell,
+                    cell * MARK_BOX[2] * .42f, mine.get(i)));
+        }
+        return dots;
+    }
+
+    /** The dot boxes of the given squares, with a margin, read from the square's right edge. */
+    static List<Box> markBoxes(float left, float top, float size, boolean whiteBottom, List<String> squares, float margin) {
+        float cell = size / 8f;
+        List<Box> boxes = new ArrayList<>();
+        for (String square : squares) {
+            int file = square.charAt(0) - 'a', rank = square.charAt(1) - '1';
+            int column = whiteBottom ? file : 7 - file, row = whiteBottom ? 7 - rank : rank;
+            float x = left + (column + MARK_BOX[0]) * cell, y = top + (row + MARK_BOX[1]) * cell;
+            boxes.add(new Box(x - margin, y - margin, x + MARK_BOX[2] * cell + margin, y + MARK_BOX[3] * cell + margin, left + (column + FILE_FILL_X) * cell));
         }
         return boxes;
     }

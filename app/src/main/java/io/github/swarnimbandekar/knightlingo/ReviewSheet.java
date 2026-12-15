@@ -32,11 +32,18 @@ final class ReviewSheet {
     private final WindowManager windows;
     private final Supplier<Rect> anchor;
     private ScrollView root;
+    private final Supplier<Stats.Summary> stats;
+    private final Supplier<Integer> puzzles;
+    private final Runnable onPractise;
 
-    ReviewSheet(Context context, WindowManager windows, Supplier<Rect> anchor) {
+    ReviewSheet(Context context, WindowManager windows, Supplier<Rect> anchor, Supplier<Stats.Summary> stats,
+                Supplier<Integer> puzzles, Runnable onPractise) {
         this.context = context;
         this.windows = windows;
         this.anchor = anchor;
+        this.stats = stats;
+        this.puzzles = puzzles;
+        this.onPractise = onPractise;
     }
 
     boolean visible() { return root != null && root.isAttachedToWindow(); }
@@ -73,7 +80,14 @@ final class ReviewSheet {
             if (mine.worst().isEmpty()) Ui.add(content, empty("No real mistakes. Nicely played!"), 6);
             for (int i = 0; i < mine.worst().size(); i++) Ui.add(content, worstMove(mine.worst().get(i), i == 0), i == 0 ? 6 : 6);
         }
+        if (review.game() != null && review.game().positions().size() >= 2) {
+            Ui.add(content, section("Replay · every move"), 14);
+            LinearLayout replay = Ui.column(context);
+            content.addView(replay);
+            drawReplay(replay, review, review.game().moves.size(), "");
+        }
         addOpponent(content, review.opponent());
+        addStats(content);
 
         Rect screen = windows.getMaximumWindowMetrics().getBounds();
         int width = Math.min(Ui.dp(context, WIDTH_DP), screen.width() - Ui.dp(context, 16));
@@ -246,6 +260,173 @@ final class ReviewSheet {
             name.setText((show ? "▾ " : "▸ ") + move.moveLabel() + " " + move.san());
         });
         return box;
+    }
+
+    /**
+     * The replay, as in review.js: the evaluation graph (tap to jump), ‹ › through the moves, the
+     * board before the move shown with the move played and the better move, and the PGN tools.
+     */
+    private void drawReplay(LinearLayout replay, LearnSession.Finished review, int ply, String copied) {
+        replay.removeAllViews();
+        GameRecord game = review.game();
+        int last = game.moves.size();
+        Coach.Step move = ply > 0 ? game.moves.get(ply - 1) : null;
+        Coach.Entry entry = null;
+        if (move != null) for (Coach.Entry graded : review.graded()) if (graded.fen().equals(move.before()) && graded.uci().equals(move.uci())) entry = graded;
+        boolean slip = entry != null && entry.kind() != Coach.Kind.BEST && entry.kind() != Coach.Kind.GOOD;
+        java.util.function.IntConsumer go = next -> drawReplay(replay, review, Math.max(0, Math.min(last, next)), "");
+
+        List<Integer> slips = new java.util.ArrayList<>();
+        for (Coach.Entry graded : review.graded()) {
+            if (graded.kind() != Coach.Kind.MISTAKE && graded.kind() != Coach.Kind.BLUNDER) continue;
+            for (int i = 0; i < game.moves.size(); i++) {
+                if (game.moves.get(i).before().equals(graded.fen()) && game.moves.get(i).uci().equals(graded.uci())) slips.add(i + 1);
+            }
+        }
+        EvalGraph graph = new EvalGraph(context, game.evals(), slips, ply, go);
+        graph.setContentDescription("Evaluation graph: up is good for White. Tap to jump to a move.");
+        Ui.add(replay, graph, 4);
+        graph.getLayoutParams().height = Ui.dp(context, 56);
+
+        LinearLayout nav = new LinearLayout(context);
+        nav.setGravity(Gravity.CENTER_VERTICAL);
+        nav.addView(navButton("⏮", "First move", ply > 0, () -> go.accept(0)));
+        nav.addView(navButton("‹", "Previous move", ply > 0, () -> go.accept(ply - 1)));
+        SpannableStringBuilder where = new SpannableStringBuilder(move == null ? "Start"
+                : move.before().split(" ")[5] + (move.color() == 'w' ? ". " : "… ") + move.san());
+        if (entry != null) {
+            int start = where.length();
+            where.append(' ').append(entry.kind().icon).append(' ').append(entry.kind().label);
+            where.setSpan(new ForegroundColorSpan(color(entry.kind())), start, where.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        where.append("\n").append(String.valueOf(ply)).append(" / ").append(String.valueOf(last));
+        TextView label = Ui.text(context, "", 12, Ui.TEXT, true);
+        label.setText(where);
+        label.setGravity(Gravity.CENTER);
+        nav.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+        nav.addView(navButton("›", "Next move", ply < last, () -> go.accept(ply + 1)));
+        nav.addView(navButton("⏭", "Last move", ply < last, () -> go.accept(last)));
+        Ui.add(replay, nav, 6);
+
+        boolean whiteBottom = review.graded().isEmpty() || review.graded().get(0).whiteBottom();
+        List<CoachCards.Arrow> arrows = new java.util.ArrayList<>();
+        if (move != null) arrows.add(new CoachCards.Arrow(move.uci().substring(0, 2), move.uci().substring(2, 4), slip ? CoachCards.PLAYED : "blue"));
+        if (slip && entry.bestUci() != null) arrows.add(new CoachCards.Arrow(entry.bestUci().substring(0, 2), entry.bestUci().substring(2, 4), CoachCards.BETTER));
+        String fen = move != null ? move.before() : game.start;
+        LinearLayout board = Ui.column(context);
+        CardViews.show(board, List.of(new CoachCards.Card(null, null, null, null,
+                slip ? "Better: " + Coach.moveWords(entry.fen(), entry.bestUci()) : null,
+                new CoachCards.Diagram(fen, whiteBottom, arrows), List.of(), List.of())), 260);
+        Ui.add(replay, board, 6);
+
+        LinearLayout tools = new LinearLayout(context);
+        tools.setGravity(Gravity.CENTER_VERTICAL);
+        tools.addView(navButton("📋 Copy PGN", "Copy the game as PGN", true, () -> {
+            android.content.ClipboardManager clipboard = context.getSystemService(android.content.ClipboardManager.class);
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Knightlingo game", game.pgn(game.result())));
+            drawReplay(replay, review, ply, "Copied");
+        }));
+        tools.addView(navButton("🔍 Lichess", "Open the game in Lichess analysis", true, () -> {
+            android.content.Intent open = new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(game.lichessUrl()));
+            open.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            try { context.startActivity(open); hide(); } catch (android.content.ActivityNotFoundException error) { drawReplay(replay, review, ply, "No browser found"); }
+        }));
+        if (!copied.isEmpty()) tools.addView(Ui.text(context, "  " + copied, 12, Ui.GREEN, true));
+        Ui.add(replay, tools, 8);
+    }
+
+    private TextView navButton(String text, String description, boolean enabled, Runnable action) {
+        TextView button = Ui.text(context, text, 13, Ui.TEXT, true);
+        int pad = Ui.dp(context, 8);
+        button.setPadding(pad + Ui.dp(context, 2), Ui.dp(context, 5), pad + Ui.dp(context, 2), Ui.dp(context, 5));
+        button.setBackground(Ui.background(0x14ffffff, 10, context));
+        button.setContentDescription(description);
+        button.setAlpha(enabled ? 1f : .35f);
+        button.setEnabled(enabled);
+        button.setOnClickListener(view -> action.run());
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
+        params.rightMargin = Ui.dp(context, 4);
+        button.setLayoutParams(params);
+        return button;
+    }
+
+    /** White's winning chances over the game; dots on the player's mistakes; a line at the move shown. */
+    private static final class EvalGraph extends View {
+        private final List<Double> evals;
+        private final List<Integer> slips;
+        private final int ply;
+        private final java.util.function.IntConsumer go;
+        private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Path path = new android.graphics.Path();
+
+        EvalGraph(Context context, List<Double> evals, List<Integer> slips, int ply, java.util.function.IntConsumer go) {
+            super(context);
+            this.evals = evals;
+            this.slips = slips;
+            this.ply = ply;
+            this.go = go;
+            setBackground(Ui.background(0x0affffff, 8, context));
+            setOnTouchListener((view, event) -> {
+                if (event.getAction() == android.view.MotionEvent.ACTION_UP && evals.size() > 1) {
+                    go.accept(Math.round(event.getX() / getWidth() * (evals.size() - 1)));
+                    view.performClick();
+                }
+                return true;
+            });
+        }
+
+        @Override protected void onDraw(android.graphics.Canvas canvas) {
+            float w = getWidth(), h = getHeight();
+            int last = Math.max(1, evals.size() - 1);
+            paint.setStyle(android.graphics.Paint.Style.FILL);
+            paint.setColor(0x0fffffff);
+            canvas.drawRect(0, 0, w, h / 2, paint);
+            paint.setStyle(android.graphics.Paint.Style.STROKE);
+            paint.setStrokeWidth(1);
+            paint.setColor(Ui.SUBTLE);
+            canvas.drawLine(0, h / 2, w, h / 2, paint);
+            path.reset();
+            boolean pen = false;
+            for (int i = 0; i < evals.size(); i++) {
+                Double value = evals.get(i);
+                if (value == null) { pen = false; continue; }
+                float x = i * w / last, y = (float) ((1 - value) / 2 * h);
+                if (pen) path.lineTo(x, y); else path.moveTo(x, y);
+                pen = true;
+            }
+            paint.setStrokeWidth(Ui.dp(getContext(), 2));
+            paint.setColor(Ui.TEXT);
+            canvas.drawPath(path, paint);
+            paint.setStyle(android.graphics.Paint.Style.FILL);
+            paint.setColor(Ui.RED);
+            for (int slip : slips) canvas.drawCircle(slip * w / last, Ui.dp(getContext(), 5), Ui.dp(getContext(), 3.5f), paint);
+            paint.setStyle(android.graphics.Paint.Style.STROKE);
+            paint.setColor(Ui.BLUE);
+            canvas.drawLine(ply * w / last, 0, ply * w / last, h, paint);
+        }
+    }
+
+    /** Across games, as in review.js: the average, the trend, the last games, and the practice button. */
+    private void addStats(LinearLayout content) {
+        Stats.Summary all = stats.get();
+        int count = puzzles.get();
+        if (all == null && count == 0) return;
+        Ui.add(content, section("All your games"), 14);
+        if (all != null) {
+            String trend = all.trend() == null ? "" : all.trend() > 0 ? " · ▲ " + all.trend() + "% lately"
+                    : all.trend() < 0 ? " · ▼ " + -all.trend() + "% lately" : " · steady lately";
+            Ui.add(content, Ui.text(context, all.games() + (all.games() > 1 ? " games · " : " game · ") + all.average() + "% average" + trend, 13, Ui.TEXT, true), 0);
+            Ui.add(content, Ui.text(context, all.perGame() + " mistakes a game" + (all.favourite() == null ? "" : " · most played: " + all.favourite()), 12, SOFT, true), 2);
+            if (all.recent().size() >= 2) {
+                StringBuilder last = new StringBuilder("Last games: ");
+                for (int i = 0; i < all.recent().size(); i++) last.append(i == 0 ? "" : " · ").append(all.recent().get(i)).append('%');
+                Ui.add(content, Ui.text(context, last.toString(), 12, SOFT, true), 2);
+            }
+        }
+        if (count > 0) {
+            TextView practise = navButton("🧩 Practise your mistakes (" + count + ")", "Practise the positions where you went wrong", true, () -> { hide(); onPractise.run(); });
+            Ui.add(content, practise, 8);
+        }
     }
 
     /** The opponent's accuracy and their biggest slip: where the player could have won something. */

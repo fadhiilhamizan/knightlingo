@@ -20,6 +20,10 @@ export class AutoPlay {
     this.finished = false;
     this.attempts = 0;
     this.note = '';
+    /** Settings → Auto pause: how long a ready move waits before it is played. */
+    this.delay = 0;
+    this.readyFen = null;
+    this.readyAt = 0;
   }
 
   enabled() { return this.stage !== OFF; }
@@ -84,7 +88,10 @@ export class AutoPlay {
       this.resetMove();
     }
     if (!position.myTurn || !tip || position.fen !== analyzedFen) return null;
-    // The tracker has already confirmed stable legal frames. Act as soon as analysis is ready.
+    // The tracker has already confirmed stable legal frames. Act once analysis is ready and the
+    // player's chosen pause has passed.
+    if (this.readyFen !== position.fen) { this.readyFen = position.fen; this.readyAt = now; }
+    if (now - this.readyAt < this.delay) return null;
     this.move = tip.move;
     return this.issue(position, now);
   }

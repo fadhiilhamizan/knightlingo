@@ -73,4 +73,46 @@ public class BoardLabelsTest {
         assertTrue(masked.certain());
         assertEquals(board.highlight(), masked.highlight());
     }
+
+    @Test public void theBoardIsStillReadWithLooseDotsOnEveryPiece() throws Exception {
+        int width, height;
+        int[] pixels;
+        try (DataInputStream input = new DataInputStream(new GZIPInputStream(getClass().getResourceAsStream("/duo-black-e4.rgb.gz")))) {
+            width = input.readInt();
+            height = input.readInt();
+            byte[] bytes = new byte[width * height * 3];
+            input.readFully(bytes);
+            pixels = new int[width * height];
+            for (int i = 0; i < pixels.length; i++) pixels[i] = (bytes[i * 3] & 255) << 16 | (bytes[i * 3 + 1] & 255) << 8 | bytes[i * 3 + 2] & 255;
+        }
+        final int w = width, h = height;
+        final int[] image = pixels;
+        BoardVision.Frame clean = new BoardVision.Frame() {
+            public int width() { return w; }
+            public int height() { return h; }
+            public int rgb(int x, int y) { return image[y * w + x]; }
+        };
+        BoardVision.Observation board = vision().read(clean);
+        // A dot on every occupied square (32), the worst case.
+        java.util.List<String> squares = new java.util.ArrayList<>();
+        java.util.List<Boolean> mine = new java.util.ArrayList<>();
+        for (char file = 'a'; file <= 'h'; file++) for (char rank : new char[]{'1', '2', '7', '8'}) { squares.add("" + file + rank); mine.add(rank < '3'); }
+        int[] dotted = image.clone();
+        for (BoardLabels.Dot dot : BoardLabels.dots(board.left(), board.top(), board.size(), false, squares, mine)) {
+            for (int y = (int) (dot.y() - dot.radius()); y <= dot.y() + dot.radius(); y++)
+                for (int x = (int) (dot.x() - dot.radius()); x <= dot.x() + dot.radius(); x++)
+                    if (Math.hypot(x - dot.x(), y - dot.y()) <= dot.radius()) dotted[y * w + x] = dot.mine() ? 0xff4b4b : 0xffc800;
+        }
+        BoardVision.Frame drawn = new BoardVision.Frame() {
+            public int width() { return w; }
+            public int height() { return h; }
+            public int rgb(int x, int y) { return dotted[y * w + x]; }
+        };
+        BoardVision.Observation masked = vision().read(BoardLabels.masked(drawn,
+                BoardLabels.markBoxes(board.left(), board.top(), board.size(), false, squares, 2)));
+        assertNotNull(masked);
+        assertEquals(E4, masked.placement(false));
+        assertTrue(masked.certain());
+        assertEquals(board.highlight(), masked.highlight());
+    }
 }
