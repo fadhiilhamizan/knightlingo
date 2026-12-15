@@ -5,7 +5,12 @@ import com.github.bhlangonijr.chesslib.Piece;
 import com.github.bhlangonijr.chesslib.move.Move;
 
 final class MoveTip {
-    record Tip(String move, String title, String feature, String continuation, boolean capture) {}
+    /** {@code reasons}: why the move is good, most important first (see MoveReasons). */
+    record Tip(String move, String title, String feature, String continuation, boolean capture, java.util.List<String> reasons) {
+        Tip(String move, String title, String feature, String continuation, boolean capture) {
+            this(move, title, feature, continuation, capture, java.util.List.of());
+        }
+    }
 
     static Tip explain(String fen, StockfishEngine.Result result) {
         Board board = new Board();
@@ -34,7 +39,8 @@ final class MoveTip {
         if (result.move().length() == 5) feature = "Promote the pawn to a " + name(result.move().charAt(4)) + ".";
         String[] variation = result.variation().split(" ");
         String continuation = variation.length >= 3 ? "Expected " + variation[1] + " → " + variation[2] : "Analysis depth " + result.depth();
-        return new Tip(result.move(), pieceName + " " + from + " → " + to, feature, continuation, capture);
+        return new Tip(result.move(), pieceName + " " + from + " → " + to, feature, continuation, capture,
+                MoveReasons.reasonsFor(fen, result.move(), result.score(), result.variation()));
     }
 
     private static String name(char piece) {

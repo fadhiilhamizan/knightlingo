@@ -76,6 +76,12 @@ public final class TipService extends Service {
     /** Set on the main thread when the player swaps sides; the vision thread applies it. */
     private volatile boolean swapSideRequested;
     private volatile long boardSeenAt = -1;
+    /** The board the coordinate labels are drawn on, {left, top, size} on screen, or null when hidden. */
+    private volatile float[] labelsShown;
+    /** Board coordinates (a–h, 1–8) are off until the player turns them on; the choice is kept. */
+    private boolean coordsOn;
+    private static final long LABEL_HOLD_MS = 2500;
+    private TextView coordsChip;
     private TextView foldLabel;
     private CappedScroll cardScroll;
     /** The dock's second layer, below the buttons: the full card when the status is tapped. */
@@ -210,6 +216,7 @@ public final class TipService extends Service {
             frameHasContent = false;
             tipOn = false;
             learnOn = getSharedPreferences("settings", MODE_PRIVATE).getBoolean("learnOn", false);
+            coordsOn = getSharedPreferences("settings", MODE_PRIVATE).getBoolean("coordsOn", false);
             autoPlaying = false;
             lastError = null;
             coachStatus = "Waiting for the first screen";
@@ -354,6 +361,12 @@ public final class TipService extends Service {
         int captureHeight = Math.round(image.getHeight() * scale);
         int offset = Math.abs(captureHeight - (screen.height() - insets.top - insets.bottom)) <= 3
                 || Math.abs(captureHeight - (screen.height() - insets.top)) <= 3 ? insets.top : 0;
+        float[] labelled = labelsShown;
+        if (fullDisplay && labelled != null) {
+            // Our own a–h / 1–8 labels are in this frame too: read each label box from beside it.
+            frame = BoardLabels.masked(frame, BoardLabels.boxes(labelled[0] / scale, (labelled[1] - offset) / scale,
+                    labelled[2] / scale, 2));
+        }
         ArrowGuard.Shown shown = arrowShown;
         if (fullDisplay) {
             // Our own arrow is in this frame: never read pieces through it.
@@ -584,6 +597,15 @@ public final class TipService extends Service {
         foldLabel.setVisibility(cards.isEmpty() ? View.GONE : View.VISIBLE);
         foldLabel.setText(expanded ? "▾" : "▸");
         showCards(expanded ? cards : List.of());
+        // a–h and 1–8 on the board, which Duolingo leaves out, so the squares named in hints can be found.
+        // Each move leaves the board unconfirmed for a moment (the piece slides, the position is
+        // checked); keep the labels on the board as last confirmed until no board has been seen
+        // for LABEL_HOLD_MS, so they do not blink with every move.
+        boolean boardInView = boardSeenAt >= 0 && now - boardSeenAt < LABEL_HOLD_MS;
+        BoardVision.Observation labelBoard = coordsOn && boardInView && capturedVisible && !wholeScreenDetected ? observedBoard : null;
+        if (labelBoard != null) ensureArrow();
+        if (arrow != null) arrow.labels(labelBoard, observedWhiteBottom);
+        labelsShown = labelBoard == null || arrow == null ? null : new float[]{labelBoard.left(), labelBoard.top(), labelBoard.size()};
         ArrowGuard.Shown drawn = null;
         if (ready && !(fullDisplay && arrowSuppressed)) {
             ensureArrow();
@@ -707,6 +729,16 @@ public final class TipService extends Service {
         showCurrentTip();
     }
 
+    /** The a1 chip: blue when the board coordinates are shown. */
+    private void styleCoordsChip() {
+        if (coordsChip == null) return;
+        android.graphics.drawable.GradientDrawable pill = Ui.background(coordsOn ? Ui.BLUE : 0xff131f24, 99, this);
+        pill.setStroke(Ui.dp(this, 1), coordsOn ? Ui.BLUE : Ui.LINE);
+        coordsChip.setBackground(pill);
+        coordsChip.setTextColor(coordsOn ? 0xffffffff : Ui.MUTED);
+        coordsChip.setContentDescription(coordsOn ? "Board coordinates shown. Tap to hide." : "Show board coordinates a to h and 1 to 8.");
+    }
+
     /** The player says the detected colour is wrong: read the board again with the other side down. */
     private void swapSide() {
         if (auto.enabled()) pauseAuto("Colour changed · tap Auto to play on");
@@ -791,6 +823,7 @@ public final class TipService extends Service {
         display.setSurface(reader.getSurface());
         if (previous != null) previous.close();
         Log.i(TAG, "CAPTURE_RESIZED " + width + "x" + height);
+        main.post(() -> { keepPanelOnScreen(); fitCard(); });
     }
 
     /**
@@ -858,6 +891,21 @@ public final class TipService extends Service {
         foldLabel.setVisibility(View.GONE);
         LinearLayout.LayoutParams foldParams = new LinearLayout.LayoutParams(-2, -2);
         foldParams.leftMargin = Ui.dp(this, 7);
+        coordsChip = Ui.text(this, "a1", 11, Ui.MUTED, true);
+        coordsChip.setSingleLine(true);
+        coordsChip.setIncludeFontPadding(false);
+        coordsChip.setPadding(Ui.dp(this, 7), Ui.dp(this, 4), Ui.dp(this, 7), Ui.dp(this, 4));
+        coordsChip.setOnClickListener(view -> {
+            coordsOn = !coordsOn;
+            getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("coordsOn", coordsOn).apply();
+            Log.i(TAG, "COORDINATES " + (coordsOn ? "on" : "off"));
+            styleCoordsChip();
+            showCurrentTip();
+        });
+        LinearLayout.LayoutParams coordsParams = new LinearLayout.LayoutParams(-2, -2);
+        coordsParams.leftMargin = Ui.dp(this, 7);
+        status.addView(coordsChip, coordsParams);
+        styleCoordsChip();
         status.addView(foldLabel, foldParams);
         status.setOnClickListener(view -> { expanded = !expanded; panelStatus.reset(); showCurrentTip(); });
 
@@ -920,12 +968,18 @@ public final class TipService extends Service {
         }
     }
 
-    /** The dock's width follows its content; never let it slide past the screen edge. */
+    /**
+     * The dock's width follows its content, and the screen turns between portrait and landscape:
+     * never let the dock slide past an edge.
+     */
     private void keepPanelOnScreen() {
         if (panel == null || !panel.isAttachedToWindow()) return;
-        int limit = windows.getMaximumWindowMetrics().getBounds().width() - panel.getWidth();
-        if (panelParams.x <= limit) return;
-        panelParams.x = Math.max(0, limit);
+        Rect bounds = windows.getMaximumWindowMetrics().getBounds();
+        int x = Math.max(0, Math.min(panelParams.x, bounds.width() - panel.getWidth()));
+        int y = Math.max(0, Math.min(panelParams.y, bounds.height() - Ui.dp(this, 120)));
+        if (x == panelParams.x && y == panelParams.y) return;
+        panelParams.x = x;
+        panelParams.y = y;
         windows.updateViewLayout(panel, panelParams);
     }
 
@@ -1005,7 +1059,10 @@ public final class TipService extends Service {
         int top = at[1] + cardScroll.getTop();
         int screen = windows.getMaximumWindowMetrics().getBounds().height();
         BoardVision.Observation board = observedBoard;
-        int bottom = board != null && board.top() > top ? board.top() - Ui.dp(this, 8) : screen - Ui.dp(this, 56);
+        // Stop above the board only when the dock sits over it; in landscape or on a tablet the
+        // board is usually beside the dock, and the card may use the full height.
+        boolean overBoard = board != null && at[0] < board.left() + board.size() && at[0] + panel.getWidth() > board.left();
+        int bottom = overBoard && board.top() > top ? board.top() - Ui.dp(this, 8) : screen - Ui.dp(this, 56);
         cardScroll.setMaxHeight(Math.max(Ui.dp(this, 96), bottom - top - Ui.dp(this, 10)));
     }
 

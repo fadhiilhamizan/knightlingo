@@ -99,15 +99,21 @@ export function moveWords(fen, uci) {
  * The dock card for a graded move: a coloured grade badge, the move, and for a missed move a
  * diagram of the position before it with the player's move (red) and the better one (green).
  */
+/** A titled list of reasons under a note, or nothing when there are none. */
+function bullets(title, reasons, limit = 4) {
+  return reasons && reasons.length ? `\n\n${title}\n${reasons.slice(0, limit).map((reason) => '• ' + reason).join('\n')}` : '';
+}
+
 export function verdictCard(entry, caption, whiteBottom = true, playedLabel = 'Your move') {
   const g = GRADES[entry.kind];
   const card = { caption, badge: { text: `${g.icon} ${g.label}`, tone: g.dot }, title: `${entry.moveLabel || ''} ${entry.san}`.trim() };
   if (entry.kind === 'best') {
-    card.note = entry.san === entry.bestSan ? 'Same move Stockfish picked.' : 'As strong as Stockfish’s pick.';
+    card.note = (entry.san === entry.bestSan ? 'Same move Stockfish picked.' : 'As strong as Stockfish’s pick.') + bullets('Why it works:', entry.why);
     card.rows = [['Eval', formatScore(entry.after)]];
     return card;
   }
-  card.note = `Better: ${entry.fen ? moveWords(entry.fen, entry.bestUci) : entry.bestSan}`;
+  card.note = `Better: ${entry.fen ? moveWords(entry.fen, entry.bestUci) : entry.bestSan}`
+    + bullets('What went wrong:', entry.problems) + bullets('Why the better move works:', entry.why, 3);
   if (entry.fen && entry.uci && entry.bestUci) {
     card.board = { fen: entry.fen, whiteBottom, size: 252, arrows: [
       { from: entry.uci.slice(0, 2), to: entry.uci.slice(2, 4), color: ARROW_COLORS.played },
@@ -127,9 +133,10 @@ export function verdictCard(entry, caption, whiteBottom = true, playedLabel = 'Y
 export function opponentBlock(entry) {
   const g = GRADES[entry.kind];
   const block = { caption: 'Opponent’s last move', badge: { text: `${g.icon} ${g.label}`, tone: g.dot }, title: `${entry.moveLabel || ''} ${entry.san}`.trim() };
-  if (entry.kind === 'best' || entry.kind === 'good') block.note = 'A solid move.';
+  if (entry.kind === 'best' || entry.kind === 'good') block.note = 'A solid move.' + bullets('What it does:', entry.why);
   else {
     block.note = `Better for them: ${entry.fen ? moveWords(entry.fen, entry.bestUci) : entry.bestSan}`;
+    block.note += bullets('What it does:', entry.why);
     if (entry.kind === 'mistake' || entry.kind === 'blunder') block.note += '\nThey slipped. Look for a way to punish it!';
   }
   return block;

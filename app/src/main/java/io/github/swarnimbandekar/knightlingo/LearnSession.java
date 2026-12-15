@@ -133,9 +133,26 @@ final class LearnSession {
             if (before == null || after == null) continue; // the engine gave no score: skip rather than guess
             String best = pre.result().move();
             Coach.Grade grade = Coach.grade(before, after, job.step().uci(), best);
+            // Why: the ideas behind Stockfish's move (or the move played, when it was as good), what the
+            // played move got wrong, and for the opponent's move what it threatens.
+            String fen = job.step().before(), played = job.step().uci();
+            List<String> why, problems = List.of();
+            if (job.opponent()) {
+                why = new ArrayList<>();
+                for (String reason : MoveReasons.reasonsFor(fen, played)) {
+                    if (!reason.startsWith("A quiet") && !reason.startsWith("Stockfish’s top") && why.size() < 2) why.add(reason);
+                }
+            } else if (grade.kind() == Coach.Kind.BEST) {
+                why = played.equals(best) ? MoveReasons.reasonsFor(fen, played, before, pre.result().variation()) : MoveReasons.reasonsFor(fen, played);
+            } else {
+                why = MoveReasons.reasonsFor(fen, best, before, pre.result().variation());
+                Analysis post = job.terminal() ? null : analyses.get(job.step().after());
+                if (grade.kind() != Coach.Kind.GOOD) problems = MoveReasons.problemsWith(fen, played, post == null ? null : post.result().move());
+            }
             Coach.Entry entry = new Coach.Entry(job.moveLabel(), job.step().san(), job.step().uci(), job.step().before(),
                     job.opponent(), whiteBottom, grade.kind(), grade.drop(), grade.accuracy(), before, after,
-                    best, Coach.sanOf(job.step().before(), best), Coach.lineOf(job.step().before(), pre.result().variation(), 4));
+                    best, Coach.sanOf(job.step().before(), best), Coach.lineOf(job.step().before(), pre.result().variation(), 4),
+                    why, problems);
             if (job.opponent()) { opponentReview.add(entry); opponentVerdict = entry; }
             else { review.add(entry); verdict = entry; }
         }

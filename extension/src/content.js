@@ -7,12 +7,15 @@ import { AutoPlay } from './autoplay.js';
 import { explain } from './movetip.js';
 import { createDock } from './dock.js';
 import { createArrow } from './arrow.js';
+import { createCoordinates } from './coords.js';
 import { createDebug, transparentShare } from './debug.js';
 import { createPixelReader, transparentFraction, uniformImage } from './pixels.js';
 import { Chess } from 'chess.js';
 import { Review, findMoves, grade, negate, terminalScore, sanOf, lineOf, verdictCard, opponentBlock, formatScore, moveWords } from './coach.js';
 import { createReviewCard } from './review.js';
 import { claimTab } from './instance.js';
+import { BoardSource, cropAround } from './boardsource.js';
+import { reasonsFor, problemsWith } from './reasons.js';
 
 const TAG = '[ChessTip]';
 const STALE_MS = 1500;
@@ -33,12 +36,22 @@ const readback = pixels.selfTest();
 if (readback.error || readback.changedPixels) console.warn(TAG, 'CANVAS_READBACK_ALTERED', readback);
 
 let tipOn = false;
+/** Board coordinates (a–h, 1–8) are off until the player turns them on; the choice is kept. */
+let coordsOn = false;
 let reliable = false;
 let myTurn = false;
 let terminal = false;
 let observedFen = null;
 let observedAt = 0;
 let board = null; // {left, top, size, whiteBottom, selectedCell} in viewport CSS pixels
+/**
+ * Where the coordinates go: the board as last seen, kept while a piece is moving. Each move makes
+ * the board unconfirmed for a moment (the piece slides, the position is checked), which must not
+ * make the labels blink; they go only once no board has been seen for LABEL_HOLD_MS.
+ */
+let labelBoard = null;
+let labelSeenAt = 0;
+const LABEL_HOLD_MS = 2500;
 /** Engine results by FEN: {result: {move, variation, depth, score}, tip}. */
 const analyses = new Map();
 let analyzing = false;
@@ -81,12 +94,15 @@ const dock = createDock({
   onReview: () => toggleReview(),
   onExpand: () => { expanded = !expanded; render(); },
   onSwapSide: () => swapSide(),
+  onCoords: () => { coordsOn = !coordsOn; chrome.storage.local.set({ coordsOn }).catch(() => {}); render(); },
   onCapture: () => debug.capture('manual'),
   onDebugOff: () => debug.setEnabled(false),
 });
 const arrow = createArrow();
+const coordinates = createCoordinates();
 const reviewCard = createReviewCard({ anchor: () => dock.rect() });
 chrome.storage.local.get('learnOn').then((stored) => { learnOn = stored.learnOn === true; render(); }).catch(() => {});
+chrome.storage.local.get('coordsOn').then((stored) => { coordsOn = stored.coordsOn === true; render(); }).catch(() => {});
 const debug = createDebug({
   boardCanvas: () => boardCanvas(),
   read: (canvas) => pixels.read(canvas),
@@ -123,25 +139,18 @@ const debug = createDebug({
 // Matches against the computer and against friends live under /chess, but a level played against
 // Oscar runs inside the course path on another URL. There, trust the page only once a real board
 // is seen on it, and only while that board's canvas is still there.
-const scout = new BoardVision(pieces.buffer.slice(pieces.byteOffset, pieces.byteOffset + pieces.byteLength));
-const SCOUT_EVERY_MS = 1500;
 let boardPath = null;
-let scoutAt = 0;
 
 function onChessPage() {
   if (location.pathname.startsWith('/chess')) return true;
-  const canvas = boardCanvas();
-  if (!canvas) { boardPath = null; return false; }
-  if (boardPath === location.pathname) return true;
-  const now = performance.now();
-  if (now < scoutAt) return false;
-  scoutAt = now + SCOUT_EVERY_MS;
-  if (!showsBoard(canvas)) return false;
-  boardPath = location.pathname;
-  console.info(TAG, 'BOARD_PAGE', boardPath);
+  boardCanvas();
+  if (!source.verified()) return false;
+  if (boardPath !== location.pathname) { boardPath = location.pathname; console.info(TAG, 'BOARD_PAGE', boardPath); }
   return true;
 }
 
+/** Reads a whole canvas with a vision of its own, so searching never disturbs the tracked board. */
+const scout = new BoardVision(pieces.buffer.slice(pieces.byteOffset, pieces.byteOffset + pieces.byteLength));
 function showsBoard(canvas) {
   try {
     const image = pixels.read(canvas);
@@ -164,25 +173,27 @@ function blankCanvas(canvas) {
 }
 
 /**
- * Duolingo draws the whole board on one square canvas. A PvP match also stacks an empty canvas of
- * the same size on top of it and wide overlay canvases, so pick the largest square one that
- * actually has pixels.
+ * The canvas the board is drawn on. Its shape and size depend on the window (a PvP match also
+ * stacks an empty canvas and wide overlays on it, and a character can be drawn bigger than the
+ * board), so the canvas is chosen by finding a board in it: see boardsource.js.
  */
+const source = new BoardSource(showsBoard, blankCanvas);
 function boardCanvas() {
-  const squares = [...document.querySelectorAll('canvas')].map((canvas) => ({ canvas, rect: canvas.getBoundingClientRect() }))
-    .filter(({ canvas, rect }) => rect.width >= 200 && rect.height >= 200 && canvas.width >= 200
-      && Math.abs(rect.width - rect.height) <= rect.width * 0.1)
-    .sort((a, b) => b.rect.width * b.rect.height - a.rect.width * a.rect.height);
-  const drawn = squares.find(({ canvas }) => !blankCanvas(canvas));
-  return (drawn || squares[0] || {}).canvas || null;
+  const entries = [...document.querySelectorAll('canvas')].map((canvas) => ({ canvas, rect: canvas.getBoundingClientRect() }));
+  return source.pick(entries, performance.now());
 }
+
+/** Once the board is found, only its part of the canvas is read: a 4K or ultrawide canvas is huge. */
+let crop = null;
 
 function readBoard() {
   const canvas = boardCanvas();
   if (!canvas) { reliable = false; board = null; coachStatus = 'Open a chess match'; return; }
   let observation;
+  if (crop && (crop.canvas !== canvas || crop.x + crop.width > canvas.width || crop.y + crop.height > canvas.height)) crop = null;
+  const region = crop || { x: 0, y: 0, width: canvas.width, height: canvas.height };
   try {
-    const image = pixels.read(canvas);
+    const image = pixels.read(canvas, region.x, region.y, region.width, region.height);
     readBlocked = uniformImage(image);
     frameTransparent = transparentShare(image);
     observation = vision.read({
@@ -197,10 +208,26 @@ function readBoard() {
     return;
   }
   if (lastError === BOARD_READ_ERROR) lastError = null;
+  source.report(canvas, !!observation);
+  if (observation) {
+    // Back to whole-canvas pixels, then aim the next read at the board alone.
+    observation.left += region.x;
+    observation.top += region.y;
+    const next = cropAround(observation, canvas.width, canvas.height);
+    crop = next && { canvas, ...next };
+  } else {
+    crop = null;
+  }
   const now = performance.now();
   observedAt = now;
   lastObservation = observation;
   reliable = tracker.accept(observation);
+  if (observation && tracker.fen()) {
+    const rect = canvas.getBoundingClientRect();
+    const sx = rect.width / canvas.width, sy = rect.height / canvas.height;
+    labelBoard = { left: rect.left + observation.left * sx, top: rect.top + observation.top * sy, size: observation.size * sx, whiteBottom: tracker.whiteBottom };
+    labelSeenAt = now;
+  }
   diagnose(observation, now);
   if (!reliable) {
     if (unreadableSince < 0) unreadableSince = now;
@@ -310,6 +337,14 @@ function gradeJobs() {
     if (!before || !after) continue; // the engine gave no score: skip rather than guess
     const graded = grade({ before, after, played: job.uci, best: pre.result.move });
     const entry = { ...job, ...graded, fen: job.before, bestUci: pre.result.move, whiteBottom: tracker.whiteBottom, before, after, bestSan: sanOf(job.before, pre.result.move), line: lineOf(job.before, pre.result.variation) };
+    // Why: the ideas behind Stockfish's move (or the move played, when it was as good), what the
+    // played move got wrong, and for the opponent's move what it threatens.
+    const reply = !job.terminal && analyses.get(job.after) ? analyses.get(job.after).result.move : '';
+    if (job.opponent) entry.why = reasonsFor(job.before, job.uci).filter((t) => !t.startsWith('A quiet') && !t.startsWith('Stockfish’s top')).slice(0, 2);
+    else {
+      entry.why = graded.kind === 'best' ? reasonsFor(job.before, job.uci, job.uci === pre.result.move ? pre.result : {}) : reasonsFor(job.before, pre.result.move, pre.result);
+      entry.problems = graded.kind === 'best' || graded.kind === 'good' ? [] : problemsWith(job.before, job.uci, reply);
+    }
     if (job.opponent) { opponentReview.add(entry); opponentVerdict = entry; }
     else { review.add(entry); verdict = entry; }
     console.info(TAG, job.opponent ? 'GRADED_OPPONENT' : 'GRADED', job.san, graded.kind, 'best=' + entry.bestSan, 'drop=' + graded.drop.toFixed(3));
@@ -380,6 +415,7 @@ function pump() {
   chrome.runtime.sendMessage({ type: 'analyze', fen }).then((result) => {
     if (!result || result.error) throw new Error(result ? result.error : 'No engine response');
     const tip = explain(fen, result);
+    if (tip) tip.reasons = reasonsFor(fen, result.move, result);
     analyses.set(fen, { result, tip });
     if (analyses.size > 80) analyses.delete(analyses.keys().next().value);
     lastError = null;
@@ -492,8 +528,10 @@ function render() {
   // The colour chip shows once a board is seen, so a wrong side can be fixed even while it blocks reading.
   const sideChip = lastObservation && onChessPage()
     ? { text: tracker.whiteBottom ? '♔ White' : '♚ Black', manual: tracker.sideSource === 'manual' } : null;
-  dock.update({ ...view, side: sideChip, expanded, tipOn: hinted, autoOn: auto.enabled(), learnOn });
+  dock.update({ ...view, side: sideChip, expanded, tipOn: hinted, autoOn: auto.enabled(), learnOn, coordsOn });
   arrow.update(ready ? { board, tip: analysis.tip } : null);
+  // a–h and 1–8 on the board, which Duolingo leaves out, so the squares named in hints can be found.
+  coordinates.update(coordsOn && labelBoard && now - labelSeenAt < LABEL_HOLD_MS && dock.rect() ? labelBoard : null);
 }
 
 /** What the dock shows: a status line with a coloured dot, and an optional card below it. */
@@ -572,8 +610,9 @@ function tipCard(analysis) {
   if (result.score) rows.push(['Eval', formatScore(result.score)]);
   const line = lineOf(observedFen, result.variation, 4);
   if (line) rows.push(['Line', line]);
+  const why = tip.reasons && tip.reasons.length ? tip.reasons.map((reason) => '• ' + reason).join('\n') : tip.feature;
   return { caption: 'Best move · follow the arrow', title: `${tip.glyphTitle.split(' ')[0]} ${moveWords(observedFen, result.move)}`,
-    note: tip.feature, rows };
+    note: 'Why:\n' + why, rows };
 }
 
 /** True once this script's extension was reloaded or removed; chrome.* calls then throw. */
@@ -593,6 +632,7 @@ function retire(reason) {
   auto.pause('');
   dock.destroy();
   arrow.destroy();
+  coordinates.destroy();
   reviewCard.destroy();
   debug.destroy();
   document.removeEventListener('visibilitychange', tick);
@@ -620,6 +660,7 @@ function tick() {
     runAuto();
   } else {
     arrow.update(null);
+    coordinates.update(null);
   }
   if (active) render();
   timer = setTimeout(tick, auto.enabled() ? 250 : 400);
@@ -628,7 +669,7 @@ function tick() {
 function onMessage(message) {
   if (message.type === 'toggle-dock' && alive()) { dock.toggleWanted(); tick(); }
 }
-function onScroll() { board = null; arrow.update(null); }
+function onScroll() { board = null; labelBoard = null; arrow.update(null); coordinates.update(null); }
 chrome.runtime.onMessage.addListener(onMessage);
 document.addEventListener('visibilitychange', tick);
 window.addEventListener('resize', render);

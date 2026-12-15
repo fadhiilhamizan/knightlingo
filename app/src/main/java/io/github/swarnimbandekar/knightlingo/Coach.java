@@ -41,7 +41,13 @@ final class Coach {
      */
     record Entry(String moveLabel, String san, String uci, String fen, boolean opponent, boolean whiteBottom,
                  Kind kind, double drop, double accuracy, StockfishEngine.Score before, StockfishEngine.Score after,
-                 String bestUci, String bestSan, String line) {}
+                 String bestUci, String bestSan, String line, List<String> why, List<String> problems) {
+        Entry(String moveLabel, String san, String uci, String fen, boolean opponent, boolean whiteBottom,
+              Kind kind, double drop, double accuracy, StockfishEngine.Score before, StockfishEngine.Score after,
+              String bestUci, String bestSan, String line) {
+            this(moveLabel, san, uci, fen, opponent, whiteBottom, kind, drop, accuracy, before, after, bestUci, bestSan, line, List.of(), List.of());
+        }
+    }
 
     private static String key(String fen) {
         String[] parts = fen.split(" ");

@@ -1,0 +1,186 @@
+rnbqkbnr/pppppppp/8/8/6P1/8/PPPPPP1P/RNBQKBNR b KQkq - 0 1	g7g6	Stockfish’s top move in this position.	
+rnbqkbnr/ppppp2p/5pp1/8/3P2P1/P7/1PP1PP1P/RNBQKBNR b KQkq - 0 3	h7h6	Stockfish’s top move in this position.	
+rnbqkbnr/ppppp3/5ppp/8/3P2P1/P7/1PP1PP1P/RNBQKBNR w KQkq - 0 4	d1d3	Threatens checkmate next move (the queen on d3 takes the pawn on g6, mate). | Attacks the pawn on g6, which is not defended well enough. | Puts the queen where it controls the centre.	
+rnbqkb1r/1pppn3/p3pppp/3P4/1P4P1/P2QB3/2P1PP1P/RN2KBNR b KQkq - 0 7	e7g8	Stockfish’s top move in this position.	Leaves the pawn on g6 unprotected.
+rnbqkbnr/1ppp4/p3pppp/3P4/1P1Q2P1/P3B3/2P1PP1P/RN2KBNR b KQkq - 2 8	g8e7	Develops the knight: bringing pieces off the back rank early gets them into the game.	Leaves the pawn on f6 unprotected.
+rnbqkb1r/1pppn3/p3pppp/3P4/1P1Q2P1/P3B3/2P1PP1P/RN2KBNR w KQkq - 3 9	d5d6	Attacks the knight on e7, which is not defended well enough. | Challenges the pawn on c7: a pawn break that opens lines.	
+rnbqkb1r/1pppn3/p2Pp1pp/5p2/1P1Q2P1/P3B3/2P1PP1P/RN2KBNR w KQkq - 0 10	d4h8	Wins the rook on h8 for free: nothing defends it. | Pins the bishop on f8 to the king: it is not allowed to move. | Puts the queen where it controls the centre.	Leaves the pawn on d6 unprotected.
+1nbqkb1Q/rpppn3/p2Pp1pp/5p2/1P4P1/P3B3/2P1PP1P/RN2KBNR w KQ - 1 11	e3f4	Protects the pawn on d6, which was under attack.	Does not deal with the attack on the pawn on g4.
+1nbqkb1Q/rpppn3/p2Pp1pp/5p2/1P3BP1/P7/2P1PP1P/RN2KBNR b KQ - 2 11	b7b5	Stockfish’s top move in this position.	Does not deal with the attack on the knight on e7.
+1nbqkb1Q/r1ppn3/p2Pp1pp/1p3p2/1P3BP1/P7/2P1PP1P/RN2KBNR w KQ - 0 12	f4e3	Attacks the rook on a7, which is not defended well enough.	Leaves the pawn on d6 unprotected. | Does not deal with the attack on the pawn on g4.
+1nbqkb1Q/r1ppn3/p2Pp1pp/1p3p2/1P4P1/P3B3/2P1PP1P/RN2KBNR b KQ - 1 12	c8b7	Attacks the rook on h1, which is not defended well enough. | Develops the bishop: bringing pieces off the back rank early gets them into the game. | Puts the bishop where it controls the centre.	Does not deal with the attack on the rook on a7.
+1n1qkb1Q/rbppn3/p2Pp1pp/1p3p2/1P4P1/P3B3/2P1PP1P/RN2KBNR w KQ - 2 13	e3c1	Stockfish’s top move in this position.	Does not deal with the attack on the pawn on d6.
+1n1qkb1Q/rbppn3/p2Pp1p1/1p3p1p/1P4P1/P7/2PKPP1P/RNB2BNR b - - 1 14	c7c5	Challenges the pawn on b4: a pawn break that opens lines.	Puts the pawn on c5 where it can be taken. | Does not deal with the attack on the knight on e7.
+1n1qkb1Q/rb1pn3/p2Pp1p1/1pp2p1p/1P4P1/P7/2PKPP1P/RNB2BNR w - - 0 15	h8f8	Fork: attacks the king on e8 and the knight on e7 at once, and they cannot all be saved. | Skewer: the king must step aside, and then the queen on d8 behind it falls. | Gives check, so the opponent must answer it before anything else. | Gives the queen for the bishop on f8: Stockfish sees that it pays off later.	Puts the queen on f8 where it can be taken. | Does not deal with the attack on the pawn on g4.
+1n1qkQ2/rb1pn3/p2Pp1p1/1pp2p1p/1P4P1/P7/2PKPP1P/RNB2BNR b - - 0 15	e8f8	Gets out of check by taking the checking queen. | Wins the queen on f8 for free: nothing defends it.	Does not deal with the attack on the pawn on c5.
+1n1q1k2/rb1pn3/p2Pp1p1/1pp2p1p/1P4P1/P7/2PKPP1P/RNB2BNR w - - 0 16	d2e3	Stockfish’s top move in this position.	Does not deal with the attack on the pawn on g4.
+1n1q1k2/rb1pn3/p2Pp1p1/1pp4p/1P3pP1/P7/2PKPP1P/RNB2BNR b - - 1 17	a7a8	Stockfish’s top move in this position.	Does not deal with the attack on the pawn on c5.
+rn3k2/1b1pq3/p3p1p1/1pP4p/5pP1/P7/2PKPP1P/RNB2BNR b - - 0 19	b7f3	Stockfish’s top move in this position.	Puts the bishop on f3 where it can be taken.
+rn2qk2/3p4/p3p1p1/1pP4p/5pP1/P4b1P/2PKPP1R/RNB2BN1 b - - 2 21	f3h1	Stockfish’s top move in this position.	Puts the bishop on h1 where it can be taken.
+rn2qk2/3p4/p3p1p1/1pP4p/5pP1/P6P/2PKPP1R/RNB2BNb w - - 3 22	f2f3	Stockfish’s top move in this position.	
+rn2qk2/3p4/p3p1p1/1pP4p/5pP1/P4b1P/2PKP2R/RNB2BN1 w - - 0 23	h2g2	Stockfish’s top move in this position.	Puts the rook on g2 where it can be taken.
+rn2qk2/3p4/p3p1p1/1pP5/5pPp/P3Pb1P/2PK2R1/RNB2BN1 b - - 0 24	f4e3	Pushes the passed pawn: nothing can stop it with a pawn, and it is 2 squares from promoting. | Gives check, so the opponent must answer it before anything else. | Trades pawns, keeping the material even.	Puts the pawn on e3 where it can be taken. | Does not deal with the attack on the bishop on f3.
+rn2qk2/3p4/p3p1p1/1pP5/6Pp/P3pb1P/2P3R1/RNB1KBN1 b - - 1 25	f3b7	Moves the bishop on f3 out of danger. | Attacks the rook on g2, which is not defended well enough.	Does not deal with the attack on the pawn on e3.
+rn2qk2/1b1p4/p3p1p1/1pP5/6Pp/P3p2P/R1P3R1/1NB1KBN1 b - - 3 26	e6e5	Pushes the passed pawn: nothing can stop it with a pawn, and it is 4 squares from promoting. | Takes space in the centre, where pieces have the most room.	Does not deal with the attack on the pawn on e3.
+rn6/1b2k3/p1P3p1/1p1ppq2/N5Pp/P3B2P/2P3R1/R3KBN1 b - - 1 31	e7f7	Stockfish’s top move in this position.	Does not deal with the attack on the bishop on b7.
+rn4k1/1b6/p1P3p1/3ppq2/NpP3Pp/P3B2P/2R5/R3KBN1 w - - 2 34	f1g2	Attacks the pawn on d5, which is not defended well enough.	Does not deal with the attack on the rook on c2.
+rn4k1/1b6/2P3p1/p2pp3/NpP3Pp/P2qB2P/4R1B1/R3K1N1 b - - 1 36	b8d7	Improves the knight: your pieces get 7 more squares to use.	Puts the knight on d7 where it can be taken. | Does not deal with the attack on the bishop on b7.
+r5k1/B2n4/2b3p1/p2pp3/NpP3Pp/P2q1B1P/4R3/R3K1N1 b - - 1 38	a8c8	Puts the rook on the half-open c-file, pressing on the pawn there.	
+2r3k1/B2n4/2b3p1/p2pp3/NpP3Pp/P2q1B1P/4R3/R3K1N1 w - - 2 39	e1f1	Stockfish’s top move in this position.	Does not deal with the attack on the knight on a4.
+2r3k1/Bb1n4/6p1/p1Npp3/1pq3Pp/P4B1P/7R/R4KN1 w - - 0 42	g1e2	Gets out of check by blocking the line of attack.	
+2r3k1/Bb1n4/6p1/p1Npp3/1pq3Pp/P4B1P/4N2R/R4K2 b - - 1 42	b7a6	Moves the bishop on b7 out of danger.	Does not deal with the attack on the knight on d7.
+2r3k1/B2n4/b5p1/p1Npp3/1pq1B1Pp/P6P/4N2R/R4K2 b - - 3 43	a6b5	Protects the knight on d7, which was under attack.	Does not deal with the attack on the pawn on g6.
+rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1	h2h4	Stockfish’s top move in this position.	
+rnbqkbnr/pppppppp/8/8/7P/8/PPPPPPP1/RNBQKBNR b KQkq - 0 1	a7a5	Stockfish’s top move in this position.	
+rnbqkb1r/1pp1pp1p/3p3n/P5p1/7P/B6N/P1PPPPP1/RN1QKB1R b KQkq - 1 5	a8a5	Wins the pawn on a5 for free: nothing defends it. | Protects the pawn on g5, which was under attack. | Puts the rook where it controls the centre.	
+1nbqkb1r/1pp1pp1p/3p3n/r5p1/4P2P/B6N/P1PP1PP1/RN1QKB1R b KQk - 0 6	a5a6	Stockfish’s top move in this position.	Puts the rook on a6 where it can be taken.
+1nbqk2r/1pp1ppbp/r2p3n/6p1/2P1P2P/B6N/P2P1PP1/RN1QKB1R w KQk - 1 8	a3c5	Stockfish’s top move in this position.	Puts the bishop on c5 where it can be taken. | Does not deal with the attack on the rook on a1.
+1nbqk2r/1pp1ppbp/r2p3n/2B3p1/2P1P2P/7N/P2P1PP1/RN1QKB1R b KQk - 2 8	g7c3	Pins the pawn on d2 to the king: it is not allowed to move. | Puts the bishop where it controls the centre.	Puts the bishop on c3 where it can be taken. | Does not deal with the attack on the pawn on g5.
+1nbqk2r/1pp1pp1p/r2p3n/6p1/1BP1P2P/2b4N/P2P1PP1/RN1QKB1R b KQk - 4 9	a6a5	Protects the pawn on g5, which was under attack. | Puts the rook where it controls the centre.	Puts the rook on a5 where it can be taken. | Does not deal with the attack on the bishop on c3.
+1nbqk2r/1pp1pp1p/3p3n/r5p1/2P1P2P/B6N/P2P1PP1/bN1QKB1R w Kk - 0 11	e1e2	Stockfish’s top move in this position.	Does not deal with the attack on the pawn on h4.
+1nbqk2r/1pp1pp1p/3p3n/r5p1/2P1P2P/B6N/P2PKPP1/bN1Q1B1R b k - 1 11	c7c5	Stockfish’s top move in this position.	Leaves the pawn on g5 unprotected.
+1nbqk2r/1p2pp1p/3p3n/r1B3p1/2P1P2P/7N/P2PKPP1/bN1Q1B1R b k - 0 12	h6g4	Stockfish’s top move in this position.	Does not deal with the attack on the pawn on g5.
+1nbqk2r/1p2pp1p/3p4/r1B3p1/2P1P1nP/2N4N/P2PKPP1/b2Q1B1R b k - 2 13	g4f2	It also removes a defender: the queen on d1 is left unprotected. | Gives the knight for the pawn on f2: Stockfish sees that it pays off later.	Puts the knight on f2 where it can be taken. | Does not deal with the attack on the bishop on a1.
+1nb1k2r/1pq1pp1p/3p4/r1B3p1/2P1P2P/2N4N/P2PKnP1/bQ3B1R w k - 2 15	b1b5	Gives check, so the opponent must answer it before anything else.	Puts the queen on b5 where it can be taken. | Does not deal with the attack on the bishop on c5.
+2b1k2r/1pq1pp1p/2np4/rQB3p1/2P1P2P/2N4N/P2PKnP1/b4B1R w k - 4 16	h4g5	Wins the pawn on g5 for free: nothing defends it. | Moves the pawn on h4 out of danger.	Does not deal with the attack on the queen on b5.
+2b1k2r/1pq1pp1p/2np4/rQB3P1/2P1P3/2N4N/P2PKnP1/b4B1R b k - 0 16	a1b2	Stockfish’s top move in this position.	Puts the bishop on b2 where it can be taken. | Does not deal with the attack on the knight on f2.
+2b1k2r/1pq1pp1p/2np4/rQB3P1/2P1P3/2N4N/Pb1PKnP1/5B1R w k - 1 17	h1g1	Moves the rook on h1 out of danger.	Does not deal with the attack on the queen on b5.
+2b1k2r/1pq1pp1p/2np4/rQB3P1/2P1P3/2N4N/Pb1PKnP1/5BR1 b k - 2 17	e7e5	Takes space in the centre, where pieces have the most room.	Does not deal with the attack on the bishop on b2.
+2b1k2r/1p3p1p/1qnp4/rQ2p1P1/P1P1P3/2N1B2n/1b1PK1PR/5B2 b - - 0 22	e8e7	Improves the king: your pieces get 8 more squares to use.	Does not deal with the attack on the bishop on b2.
+2b4r/1p2kp1p/1qnp4/rQ2p1P1/P1P1P3/2N1B1Pn/1b1PK2R/5B2 b - - 0 23	c8g4	Gives check, so the opponent must answer it before anything else.	Does not deal with the attack on the bishop on b2.
+7r/1p2kp1p/1qnp4/rQ2p1P1/P1P1P1b1/2N1B1Pn/1b1PK2R/5B2 w - - 1 24	e2d3	Gets the king out of check to a safe square.	Does not deal with the attack on the queen on b5.
+7r/1p2kp1p/1qnp4/rQB1p1P1/P1P1P3/2NK1bPn/3P4/2b2B1R b - - 6 26	h8g8	Attacks the pawn on g5, which is not defended well enough. | Puts the rook on the half-open g-file, pressing on the pawn there.	Does not deal with the attack on the queen on b6.
+6r1/1p2kp1p/1qnp4/rQB1p1P1/P1P1P3/2NK1bPn/3P4/2b2B1R w - - 7 27	f1h3	Wins the knight on h3 for free: nothing defends it. | It also removes a defender: the bishop on c1 is left unprotected. | Discovered attack: the move uncovers the rook on h1 against the bishop on c1.	Does not deal with the attack on the queen on b5.
+3r4/1p2kp1p/1q1p4/r5P1/P1P1P3/B4nPB/2KPN1b1/2bR4 w - - 2 33	e2c1	Wins the bishop on c1 for free: nothing defends it. | Protects the bishop on a3, which was under attack.	Does not deal with the attack on the pawn on a4.
+3r4/1p1Bkp1p/1q1p4/2B3P1/P3P3/5nPb/2KP4/2NR4 w - - 1 37	d2d4	Takes space in the centre, where pieces have the most room.	Does not deal with the attack on the bishop on c5.
+3r4/1p1Bk2p/3p4/q1B2pP1/P1KPP3/6Pb/8/2NRn3 w - f6 0 40	c1e2	Stockfish’s top move in this position.	Does not deal with the attack on the bishop on c5.
+3r4/1p1Bk2p/3p4/q1B2pP1/P1KPP3/6Pb/4N3/3Rn3 b - - 1 40	d8d7	Wins the bishop on d7 for free: nothing defends it. | It also removes a defender: the pawn on a4 is left unprotected.	
+8/1p1rk2p/3p4/5pP1/P1KPP3/B5Pb/2n1N3/2q2R2 w - - 6 44	f1h1	Puts the rook on the half-open h-file, pressing on the pawn there.	Puts the rook on h1 where it can be taken. | Does not deal with the attack on the bishop on a3.
+rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1	h2h3	Stockfish’s top move in this position.	
+1rbqkb1r/pppppppp/B1n2n2/8/4P3/7P/PPPP1PP1/RNBQK1NR w KQk - 3 4	d1e2	Protects the pawn on e4, which was under attack.	Does not deal with the attack on the bishop on a6.
+1rb1kb1r/p1ppqp1p/2n2n2/1B2p1p1/2P1P1P1/7P/PP1PQP2/RNB1K1NR w KQk - 1 8	c4c5	Stockfish’s top move in this position.	Puts the pawn on c5 where it can be taken.
+1rb1kb1r/p1ppqp1p/2n2n2/1BP1p1p1/4P1P1/7P/PP1PQP2/RNB1K1NR b KQk - 0 8	f8g7	Develops the bishop: bringing pieces off the back rank early gets them into the game.	
+1rb1k2r/p1ppqpbp/2n5/1BPnp1p1/3PP1P1/7P/PP2QP2/RNB1K1NR w KQk - 1 10	e2e3	Protects the pawn on d4, which was under attack. | Puts the queen where it controls the centre.	Puts the queen on e3 where it can be taken.
+1rb1k1r1/p1ppqpbp/2B5/2Pnp1p1/3PP1P1/4Q2P/PP3P2/RNB1K1NR b KQ - 0 11	d5b6	Stockfish’s top move in this position.	Puts the knight on b6 where it can be taken.
+1rb1k1r1/p1ppqpbp/1nB5/2P1p1p1/3PP1P1/4Q2P/PP3P2/RNB1K1NR w KQ - 1 12	c5b6	Wins material: the pawn (1) takes the knight on b6 (3). | It also removes a defender: the pawn on a7 is left unprotected.	Puts the pawn on b6 where it can be taken. | Does not deal with the attack on the bishop on c6.
+1rb1k1r1/p1pp1pbp/1PB2q2/4p1p1/3PP1P1/4Q2P/PP3P2/RNB1K1NR w KQ - 1 13	e3a3	Attacks the pawn on a7, which is not defended well enough.	Leaves the pawn on d4 unprotected. | Does not deal with the attack on the pawn on b6.
+1rb1k1r1/p1pp1pbp/1PB2q2/4p1p1/3PP1P1/Q6P/PP3P2/RNB1K1NR b KQ - 2 13	b8b7	Protects the pawn on a7, which was under attack.	Puts the rook on b7 where it can be taken.
+1rb1k1r1/p1pp1pbp/1P3q2/1B2p1p1/3PP1P1/Q4N1P/PP3P2/RNB1K2R b KQ - 6 15	h7h5	Challenges the pawn on g4: a pawn break that opens lines.	Puts the pawn on h5 where it can be taken. | Does not deal with the attack on the pawn on a7.
+1rb1k1r1/p1pp1pb1/1P3q2/1B2p1pp/3PP1P1/Q4N1P/PP3P2/RNB1K2R w KQ - 0 16	a3d3	Stockfish’s top move in this position.	Does not deal with the attack on the pawn on b6.
+1rb1k1r1/p1pp1pb1/1P3q2/1B2p1pp/3PP1P1/3Q1N1P/PP3P2/RNB1K2R b KQ - 1 16	f6f3	It also removes a defender: the rook on h1 is left unprotected. | Gives the queen for the knight on f3: Stockfish sees that it pays off later.	Puts the queen on f3 where it can be taken. | Does not deal with the attack on the pawn on a7.
+1rb1kr2/p1Pp1pb1/8/1B2p1pp/3PP1PP/3Q1q2/PP3P2/RNB1K2R b KQ - 0 18	f8h8	Protects the pawn on h5, which was under attack.	Does not deal with the attack on the rook on b8.
+1rb1k2r/p1Pp1pb1/8/1B2p1pp/3PP1PP/3Q1q2/PP3P2/RNB1K2R w KQ - 1 19	d3f3	Wins the queen on f3 for free: nothing defends it. | Protects the pawn on g4, which was under attack.	Leaves the bishop on b5 unprotected.
+1rb1k2r/p1Pp1pb1/8/1B2p1pp/3PP1PP/5Q2/PP3P2/RNB1K2R b KQ - 0 19	g7f6	Protects the pawn on g5, which was under attack.	Puts the bishop on f6 where it can be taken. | Does not deal with the attack on the rook on b8.
+1Nb1k2r/p2p1p2/5b2/1B2p1pp/3PP1PP/5Q2/PP3P2/RNB1K2R b KQ - 0 20	f6g7	Moves the bishop on f6 out of danger.	Leaves the pawn on g5 unprotected.
+1Nb1k2r/p2p1pb1/8/1B2p1pp/3PP1PP/5Q2/PP3P2/RNB1K2R w KQ - 1 21	e1g1	Castles: the king gets to safety and the rook comes into play.	Leaves the pawn on h4 unprotected. | Does not deal with the attack on the pawn on d4.
+1Nb1k2r/p2p1pb1/8/1B2p1pp/3PP1PP/5Q2/PP3P2/RNB2RK1 b - - 2 21	c8b7	Stockfish’s top move in this position.	Does not deal with the attack on the pawn on g5.
+1N2k2r/pb1p1p2/8/1B2b1pp/4P1PP/5Q2/PP3P2/RNB2RK1 w - - 0 23	a2a4	Stockfish’s top move in this position.	Does not deal with the attack on the knight on b8.
+1N1k3r/pb1p1p2/8/1B4pp/P3P1PP/3Q2b1/1P3P2/RNB1R1K1 b - - 4 25	d7d5	Stops a checkmate threat (the queen on d3 takes the pawn on d7, mate). | Takes space in the centre, where pieces have the most room. | Challenges the pawn on e4: a pawn break that opens lines.	Does not deal with the attack on the bishop on g3.
+1N1k3r/pb6/5p2/1B1p2pp/P3P1PP/3Q2b1/1P3P2/RNBR2K1 w - - 0 27	e4e5	Protects the knight on b8, which was under attack. | Takes space in the centre, where pieces have the most room. | Challenges the pawn on f6: a pawn break that opens lines.	Puts the pawn on e5 where it can be taken. | Does not deal with the attack on the pawn on g4.
+1N1k3r/pb6/5p2/1B1pP1pp/P5PP/3Q2b1/1P3P2/RNBR2K1 b - - 0 27	g5h4	Wins the pawn on h4 for free: nothing defends it. | Pushes the passed pawn: nothing can stop it with a pawn, and it is 3 squares from promoting.	Does not deal with the attack on the pawn on f6.
+1Nk4r/pb6/5P2/1B1p3p/P5Pp/3Q2P1/1P6/RNBR2K1 b - - 0 29	h5g4	Wins the pawn on g4 for free: nothing defends it. | Protects the pawn on h4, which was under attack.	
+1Nk5/1b6/p1B2P2/3R4/P4Bpp/Q3r1P1/1P6/RN4K1 b - - 0 33	e3a3	Wins material: the rook (5) takes the queen on a3 (9). | It also removes a defender: the rook on a1 is left unprotected.	Puts the rook on a3 where it can be taken. | Does not deal with the attack on the pawn on h4.
+3k4/1b1N4/p1B2P2/8/P4Bpp/r5P1/1P6/RN4K1 b - - 1 35	a3f3	Puts the rook on the half-open f-file, pressing on the pawn there.	Puts the rook on f3 where it can be taken. | Does not deal with the attack on the bishop on b7.
+3k4/1b1N4/p1B2P2/8/P4Bpp/5rP1/1P6/RN4K1 w - - 2 36	g1g2	Attacks the rook on f3, which is not defended well enough.	Does not deal with the attack on the bishop on c6.
+3k4/1b1N4/p1B2P2/8/P4Bpp/5rP1/1P4K1/RN6 b - - 3 36	f3f4	Gives the rook for the bishop on f4: Stockfish sees that it pays off later.	Puts the rook on f4 where it can be taken. | Does not deal with the attack on the bishop on b7.
+3k4/1b1N4/p1B2P2/8/P4rpp/6P1/1P4K1/RN6 w - - 0 37	c6e4	Stockfish’s top move in this position.	Leaves the knight on d7 unprotected.
+3k4/1b1N4/p4P2/8/P3Brpp/6P1/1P4K1/RN6 b - - 1 37	d8d7	Wins the knight on d7 for free: nothing defends it. | It also removes a defender: the pawn on f6 is left unprotected.	Does not deal with the attack on the bishop on b7.
+8/3k4/b4P2/pN6/P3BPpp/8/1P4K1/R7 b - - 3 40	d7e8	Stockfish’s top move in this position.	
+4k3/1b6/5P2/pN6/P3BPpp/8/1P3K2/R7 w - - 6 42	a1a3	Stockfish’s top move in this position.	Does not deal with the attack on the bishop on e4.
+4k3/1b3P2/8/pN6/P3BPp1/R6p/1P3K2/8 b - - 0 43	e8d8	Gets the king out of check to a safe square.	Does not deal with the attack on the bishop on b7.
+rnbqkbnr/p1ppp1pp/5p2/1p6/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 0 3	b1c3	Attacks the pawn on b5, which is not defended well enough. | Develops the knight: bringing pieces off the back rank early gets them into the game. | Puts the knight where it controls the centre.	
+rn1qkbnr/p1ppp1pp/b4p2/1p6/4P3/2N2N2/PPPP1PPP/R1BQKB1R w KQkq - 2 4	h2h4	Stockfish’s top move in this position.	
+rn1qkbnr/p1ppp2p/b4pp1/1p6/4P2P/2N2N2/PPPP1PP1/R1BQKB1R w KQkq - 0 5	f3e5	Improves the knight: your pieces get 7 more squares to use.	Puts the knight on e5 where it can be taken.
+rn1qkbnr/p1ppp3/b4pp1/1p2N2p/4P2P/8/PPPP1PP1/RNBQKB1R b KQkq - 1 6	f6f5	Attacks the pawn on e4, which is not defended well enough. | Challenges the pawn on e4: a pawn break that opens lines.	Does not deal with the attack on the pawn on g6.
+r2qkbnr/p1ppp3/b1n3p1/1p2Np1p/4P2P/8/PPPPQPPR/RNB1KB2 b Qkq - 3 8	d8b8	Stockfish’s top move in this position.	Does not deal with the attack on the pawn on g6.
+rq2kbnr/p1ppp3/b1n3p1/1p2Np1p/4P2P/8/PPPPQPPR/RNB1KB2 w Qkq - 4 9	e2d3	Threatens checkmate next move (the queen on d3 takes the pawn on d7, mate). | Puts the queen where it controls the centre.	Does not deal with the attack on the knight on e5.
+rq2kbnr/p1ppp3/b1n3p1/1p2Np1p/4P2P/3Q4/PPPP1PPR/RNB1KB2 b Qkq - 5 9	c6d4	Stops a checkmate threat (the queen on d3 takes the pawn on d7, mate).	Puts the knight on d4 where it can be taken. | Does not deal with the attack on the pawn on g6.
+rq2kbnr/p1ppp3/b5p1/5p1p/1pNnP2P/3Q4/PPPP1PPR/RNB1KB2 w Qkq - 0 11	e4f5	It also removes a defender: the pawn on g6 is left unprotected. | Attacks the pawn on g6, which is not defended well enough. | Trades pawns, keeping the material even.	
+rq2kbn1/p1ppp3/b5pr/5P1p/1pNn3P/5Q2/PPPP1PPR/RNB1KB2 b Qq - 2 12	e7e6	Challenges the pawn on f5: a pawn break that opens lines.	
+rq2kbn1/p1pp4/b3p1pr/3Q1P1p/1pNn3P/8/PPPP1PPR/RNB1KB2 b Qq - 1 13	b8d8	Stockfish’s top move in this position.	Does not deal with the attack on the knight on d4.
+r2q1bn1/p1pk4/b3p1pr/5P1p/1pNn3P/8/PPPP1PP1/RNB1KB1R b Q - 1 15	g6g5	Challenges the pawn on h4: a pawn break that opens lines.	
+r3qbn1/p1pk4/b3p2r/5Ppp/1pNn3P/8/PPPP1PPR/RNB1KB2 w Q - 2 17	h4g5	Wins the pawn on g5 for free: nothing defends it. | It also removes a defender: the rook on h6 is left unprotected. | Attacks the rook on h6, which is not defended well enough. | Pushes the passed pawn: nothing can stop it with a pawn, and it is 3 squares from promoting.	Does not deal with the attack on the pawn on c2.
+r3qbn1/p1pk4/b3p2r/5PPp/1pNn4/8/PPPP1PPR/RNB1KB2 b Q - 0 17	d4f5	Wins the pawn on f5 for free: nothing defends it.	Does not deal with the attack on the rook on h6.
+r3qbn1/p1pk4/b3p2r/5nPp/1pN4R/8/PPPP1PP1/RNB1KB2 b Q - 1 18	a8b8	Stockfish’s top move in this position.	Does not deal with the attack on the rook on h6.
+1r2qbn1/p1pk4/b3p2r/5nPp/1pN4R/8/PPPP1PP1/RNB1KB2 w Q - 2 19	h4d4	Gives check, so the opponent must answer it before anything else.	Puts the rook on d4 where it can be taken.
+1r2qbn1/p1pk4/b2np2r/6Pp/1pNR4/8/PPPP1PP1/RNB1KB2 w Q - 4 20	g5h6	Wins material: the pawn (1) takes the rook on h6 (5). | Pushes the passed pawn: nothing can stop it with a pawn, and it is 2 squares from promoting.	Puts the pawn on h6 where it can be taken.
+1r2qbn1/p1pk4/b2np2P/7p/1pNR4/8/PPPP1PP1/RNB1KB2 b Q - 0 20	b8d8	Puts the rook on the half-open d-file, pressing on the pawn there.	
+3rqbn1/p1pk4/b2np2P/7p/1pN2R2/8/PPPP1PP1/RNB1KB2 b Q - 2 21	c7c5	Stockfish’s top move in this position.	
+3rqbn1/p2k4/b2np2P/2p4p/1pN2R2/8/PPPP1PP1/RNB1KB2 w Q - 0 22	c4b6	Discovered attack: the move uncovers the bishop on f1 against the bishop on a6. | Gives check, so the opponent must answer it before anything else.	Puts the knight on b6 where it can be taken. | Does not deal with the attack on the pawn on h6.
+3rq1n1/p2Nk3/b2n3b/2p1p2p/1pB2R2/1P6/P1PP1PP1/RNB1K3 b Q - 1 25	h6g5	Skewer: the rook on f4 must move away, exposing the pawn on d2 behind it. | Attacks the rook on f4, which is not defended well enough.	Does not deal with the attack on the bishop on a6.
+3rq3/p2k4/b2n3n/2p1p1bp/1pB2R2/1PP3P1/P2P1P2/RNB1K3 w Q - 0 28	f2f3	Stockfish’s top move in this position.	Does not deal with the attack on the rook on f4.
+3rq3/p2k4/b7/2p1p1bp/1pn3n1/1PP2PP1/P2P4/RNB1K3 w Q - 0 30	a2a4	Stockfish’s top move in this position.	
+3rq3/p2k4/b7/2p1p1bp/Pp4n1/1PP2PP1/3n4/RNB1K3 w Q - 0 31	c3c4	Stockfish’s top move in this position.	Does not deal with the attack on the pawn on b3.
+3rq3/p2k4/b7/2p1p1bp/PpP3n1/1P3PP1/3n4/RNB1K3 b Q - 0 31	a6c8	Stockfish’s top move in this position.	Does not deal with the attack on the knight on g4.
+2brq3/3k4/8/p1p1p1bp/PpP3n1/RP3PP1/3n4/1NB1K3 w - - 0 33	e1e2	Protects the pawn on f3, which was under attack.	Does not deal with the attack on the rook on a3.
+2brq3/3k4/8/p1p1p1bp/PpP3n1/RP3PP1/3nK3/1NB5 b - - 1 33	e8f7	Improves the queen: your pieces get 12 more squares to use.	Does not deal with the attack on the knight on g4.
+2br4/3k1q2/8/p1p1p1bp/PpP3n1/RP3PP1/3nK3/1NB5 w - - 2 34	e2d1	Stockfish’s top move in this position.	Leaves the pawn on f3 unprotected. | Does not deal with the attack on the rook on a3.
+2br4/3k1q2/8/p1p1p1bp/PpP3n1/RP3PP1/3n4/1NBK4 b - - 3 34	d7d6	Improves the king: your pieces get 7 more squares to use.	Does not deal with the attack on the knight on g4.
+3r4/5q2/3kbn2/p1p1p1bp/PpP2P2/RPN3P1/3n4/2BK4 w - - 1 37	a3a2	Moves the rook on a3 out of danger. | Attacks the knight on d2, which is not defended well enough.	Leaves the pawn on b3 unprotected. | Does not deal with the attack on the knight on c3.
+8/3r1q2/3kbn2/p1p1p1bp/PpP2P2/1PN3P1/R2n4/2BK4 w - - 3 38	c3b5	Moves the knight on c3 out of danger. | Outpost: the knight is protected by a pawn and no enemy pawn can chase it away. | Gives check, so the opponent must answer it before anything else.	Does not deal with the attack on the pawn on b3.
+8/4rq2/2k1bn2/pNp1p1bp/PpP2P2/1P4P1/1R1n4/2BK4 w - - 7 40	b5d6	Stockfish’s top move in this position.	Puts the knight on d6 where it can be taken.
+8/4rq2/2kNbn2/p1p1p1bp/PpP2P2/1P4P1/1R1n4/2BK4 b - - 8 40	f7g6	Moves the queen on f7 out of danger.	Does not deal with the attack on the knight on d2.
+8/4r3/2kNbn2/p1p1p1bp/PpP1qP2/1P4P1/1R1K4/2B5 w - - 1 42	d6f7	Stockfish’s top move in this position.	Puts the knight on f7 where it can be taken.
+8/4rN2/2k2n2/p1p1p1bp/PpP1qP2/1P4Pb/1R1K4/2B5 w - - 3 43	g3g4	Challenges the pawn on h5: a pawn break that opens lines.	Leaves the pawn on f4 unprotected. | Does not deal with the attack on the knight on f7.
+8/4rN2/2k2n2/p1p1p1bp/PpP1qPP1/1P5b/1R1K4/2B5 b - - 0 43	c6d7	Stockfish’s top move in this position.	Does not deal with the attack on the bishop on g5.
+rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1	b1a3	Develops the knight: bringing pieces off the back rank early gets them into the game.	
+rnbqkbnr/pppppppp/8/8/8/N7/PPPPPPPP/R1BQKBNR b KQkq - 1 1	e7e6	Improves the pawn: your pieces get 10 more squares to use.	
+rnbqkbnr/pppp1ppp/4p3/8/8/N7/PPPPPPPP/R1BQKBNR w KQkq - 0 2	a3c4	Stockfish’s top move in this position.	
+r1bqkbnr/pppp1ppp/2n1p3/8/2N5/7N/PPPPPPPP/R1BQKB1R b KQkq - 3 3	f8c5	Develops the bishop: bringing pieces off the back rank early gets them into the game.	
+r1bqk1nr/1ppp1ppp/p1n1p3/2b5/2N5/7N/PPPPPPPP/R1BQKBR1 w Qkq - 0 5	c4a5	Stockfish’s top move in this position.	Puts the knight on a5 where it can be taken.
+r1bqk1nr/1ppp1ppp/p1n1p3/N1b5/8/7N/PPPPPPPP/R1BQKBR1 b Qkq - 1 5	c6e7	Stockfish’s top move in this position.	
+r1bqk1nr/1pppnppp/p3p3/N1b5/P7/7N/1PPPPPPP/R1BQKBR1 b Qkq - 0 6	a8a7	Stockfish’s top move in this position.	
+2bqk1nr/rpppnp1p/p3p3/N1b3p1/P7/7N/RPPPPPPP/2BQKBR1 w k - 0 8	c2c3	Stockfish’s top move in this position.	
+2bqk1nr/rpppnp1p/p3p3/N1b3p1/P7/2P4N/RP1PPPPP/2BQKBR1 b k - 0 8	e7c6	Protects the pawn on g5, which was under attack. | Attacks the knight on a5, which is not defended well enough. | Puts the knight where it controls the centre.	
+2bqk1nr/rppp1p1p/p1N1p3/6p1/P7/b1P4N/RP1PPPPP/2BQKBR1 w k - 1 10	c3c4	Stockfish’s top move in this position.	Does not deal with the attack on the knight on c6.
+2bqk1nr/rppp1p1p/p1N1p3/6p1/P1P5/b6N/RP1PPPPP/2BQKBR1 b k - 0 10	a3e7	Moves the bishop on a3 out of danger.	Does not deal with the attack on the rook on a7.
+2bqk1nr/rpppbp2/p1N1p3/6pp/P1P2P2/7N/RP1PP1PP/2BQKBR1 w k - 0 12	d2d3	Stockfish’s top move in this position.	Does not deal with the attack on the knight on c6.
+2bqk2r/Npppnp2/p2bp3/6pp/P1P1PP2/3P3N/RP4PP/2BQKBR1 b k - 0 14	f7f5	Challenges the pawn on e4: a pawn break that opens lines.	Does not deal with the attack on the pawn on g5.
+2bqk3/Npppnr2/p2bp3/P4PPp/2P5/3P3N/RP4PP/2BQKBR1 b - - 0 17	f7f5	Wins the pawn on f5 for free: nothing defends it.	Does not deal with the attack on the pawn on h5.
+2bqk1n1/Nppp4/p2bp3/P4rPp/2P5/3P3N/1P4PP/R1BQKBR1 w - - 2 19	a1a3	Stockfish’s top move in this position.	Puts the rook on a3 where it can be taken. | Does not deal with the attack on the pawn on h2.
+2b1k1n1/Nppp4/p2bp3/P1r3qp/R1P5/3P3N/1P4PP/2BQKBR1 w - - 0 21	g2g3	Protects the pawn on h2, which was under attack.	
+2b1k1n1/Nppp4/p2bp3/P1r3qp/R1P5/3P2PN/1P5P/2BQKBR1 b - - 0 21	d6e5	Stockfish’s top move in this position.	Does not deal with the attack on the bishop on c8.
+2b1k1n1/Nppp4/p3p3/P1r1b1qp/R1P5/3P2PN/1P5P/2BQKBR1 w - - 1 22	b2b4	Attacks the rook on c5, which is not defended well enough.	
+2b1k1n1/Nppp4/p3p3/P1r1b1qp/RPP5/3P2PN/7P/2BQKBR1 b - - 0 22	e8f7	Stockfish’s top move in this position.	Does not deal with the attack on the rook on c5.
+2b3n1/Nppp1k2/p3p3/P1r1b1qp/RPP5/3P2PN/7P/2BQKBR1 w - - 1 23	d1e2	Improves the queen: your pieces get 5 more squares to use.	Leaves the bishop on c1 unprotected.
+2b3n1/Nppp1k2/p3p3/P3b1qp/RPr5/3P2PN/5Q1P/2B1KBR1 b - - 1 24	f7g6	Gets the king out of check to a safe square.	Does not deal with the attack on the rook on c4.
+2b3n1/Nppp1q2/p3pk2/P3b1Np/RPrP4/6P1/2Q4P/4KBR1 b - - 0 30	f7g7	Moves the queen on f7 out of danger. | Attacks the knight on g5, which is not defended well enough.	Does not deal with the attack on the rook on c4.
+2b5/Npppn1q1/p3pk2/P3b1Np/RPrP4/6P1/1Q5P/4KBR1 w - - 3 32	g5f7	Stockfish’s top move in this position.	Puts the knight on f7 where it can be taken.
+2b5/NpppnNq1/p3pk2/P3b2p/RPrP4/6P1/1Q5P/4KBR1 b - - 4 32	g7g3	Fork: attacks the king on e1 and the rook on g1 at once, and they cannot all be saved. | It also removes a defender: the rook on g1 is left unprotected. | Gives check, so the opponent must answer it before anything else. | Gives the queen for the pawn on g3: Stockfish sees that it pays off later.	Puts the queen on g3 where it can be taken. | Does not deal with the attack on the rook on c4.
+2b5/Np1pnN2/p1p1pk2/P3b2p/1PrP4/6q1/RQ5P/3K1BR1 b - - 1 34	g3h3	Stockfish’s top move in this position.	Puts the queen on h3 where it can be taken. | Does not deal with the attack on the rook on c4.
+2N5/1p1pn3/B1pNpk2/P6p/1P1P4/6bq/RQr4P/3K2R1 b - - 0 37	c2h2	Wins the pawn on h2 for free: nothing defends it. | Skewer: the queen on b2 must move away, exposing the rook on a2 behind it. | Moves the rook on c2 out of danger. | Protects the bishop on g3, which was under attack.	Does not deal with the attack on the pawn on b7.
+2N5/1p1pn3/B1pNpk2/P6p/1P1P4/6bq/RQ5r/3K2R1 w - - 0 38	c8e7	Trades knights: trading pieces when you are ahead makes the win easier.	Leaves the knight on d6 unprotected. | Does not deal with the attack on the bishop on a6.
+8/1p1pN3/B1pNpk2/P6p/1P1P4/6bq/RQ5r/3K2R1 b - - 0 38	f6g5	Stockfish’s top move in this position.	Does not deal with the attack on the pawn on b7.
+8/1p1pN3/B2Np3/P1P3kp/1P6/6bq/R6r/1Q1K2R1 b - - 0 40	b7b5	Stockfish’s top move in this position.	Puts the pawn on b5 where it can be taken.
+8/1N1p4/B3p3/PpP2N1p/1P3k2/6bq/R6r/1Q1K2R1 b - - 3 42	h2h1	Pins the rook on g1 to the king: it is not allowed to move. | Attacks the rook on g1, which is not defended well enough.	Does not deal with the attack on the pawn on b5.
+rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1	b2b3	Stockfish’s top move in this position.	
+rnbqkbnr/pppppppp/8/8/8/1P6/P1PPPPPP/RNBQKBNR b KQkq - 0 1	c7c6	Stockfish’s top move in this position.	
+rnbqkbnr/pp1ppppp/2p5/8/8/1P6/P1PPPPPP/RNBQKBNR w KQkq - 0 2	d2d4	Takes space in the centre, where pieces have the most room.	
+rnbqkbnr/p2ppppp/1pp5/8/3P4/1P4P1/P1P1PP1P/RNBQKBNR b KQkq - 0 3	e7e6	Improves the pawn: your pieces get 10 more squares to use.	
+rnbqkbnr/p2p1ppp/1pp1p3/8/3P4/1P4P1/P1P1PP1P/RNBQKBNR w KQkq - 0 4	e2e4	Takes space in the centre, where pieces have the most room.	
+rnbqk1nr/p4ppp/1pp1p3/2bp4/3PP3/1P4P1/P1PK1P1P/RNBQ1BNR w kq - 2 6	b1c3	Protects the pawn on e4, which was under attack. | Develops the knight: bringing pieces off the back rank early gets them into the game. | Puts the knight where it controls the centre.	Does not deal with the attack on the pawn on d4.
+rn1qk1nr/p4p1p/bpp1p3/2bp2p1/3PP3/1P4P1/P1PK1P1P/RNBQ1BNR w kq - 2 8	g1f3	Protects the pawn on d4, which was under attack. | Develops the knight: bringing pieces off the back rank early gets them into the game. | Puts the knight where it controls the centre.	Does not deal with the attack on the pawn on e4.
+rn1qk1nr/p4p1p/bpp1p3/2bp2p1/3PP3/1P3NP1/P1PK1P1P/RNBQ1B1R b kq - 3 8	a6c4	Stockfish’s top move in this position.	Puts the bishop on c4 where it can be taken. | Does not deal with the attack on the bishop on c5.
+rn1qk1nr/p4p1p/1pp1p3/2bp2p1/2bPP3/1P3NP1/P1PK1P1P/RNBQ1B1R w kq - 4 9	f1c4	Develops the bishop: bringing pieces off the back rank early gets them into the game. | Trades bishops, keeping the material even.	Puts the bishop on c4 where it can be taken. | Does not deal with the attack on the pawn on e4.
+rn2k1nr/p1q2p1p/1pp1p3/3p2p1/1b1PP3/1P3NP1/P1PKBP1P/RNBQ3R w kq - 3 11	d2d3	Gets the king out of check to a safe square. | Discovered attack: the move uncovers the bishop on c1 against the pawn on g5. | Protects the pawn on e4, which was under attack.	
+rn2k1nr/p1q2p1p/1pp5/3pp1p1/1b1PP1P1/1P1K1N2/P1P1BP1P/RNBQ3R b kq - 0 12	f7f6	Protects the pawn on g5, which was under attack.	
+rn2k1nr/p1q4p/1pp2p2/3pp1p1/1b1PP1P1/1P1K1N2/P1P1BP1P/RNBQ3R w kq - 0 13	c1d2	Attacks the bishop on b4, which is not defended well enough.	
+rn2k1nr/p1q5/1pp2p2/3pp1pP/1b1PP3/1P1K1N2/P1PBBP1P/RN1Q3R b kq - 0 14	c7d8	Stockfish’s top move in this position.	Does not deal with the attack on the bishop on b4.
+rn1qk1nr/p3b3/1pp2p2/3pN1pP/3PP3/1P1K4/P1PBBP1P/RN1Q3R w kq - 1 16	b1a3	Stockfish’s top move in this position.	Puts the knight on a3 where it can be taken. | Does not deal with the attack on the knight on e5.
+rn2k1nr/p2qb3/1pp2p2/3pN1pP/2PPP3/NP1K4/P2BBP1P/R2Q3R b kq - 0 17	d7e6	Moves the queen on d7 out of danger. | Attacks the knight on e5, which is not defended well enough.	
+rn2k1nr/p3b3/1pp1q3/3pp1pP/2PPP3/NP1K4/P2BBP1P/R1Q4R w kq - 0 19	c1e1	Stockfish’s top move in this position.	Leaves the knight on a3 unprotected.
+rn2k1nr/p7/1pp1qb2/3pp1pP/2PPP3/NP1K4/P2BBP1P/R3Q2R w kq - 2 20	d2b4	Stockfish’s top move in this position.	
+rn4nr/p4k2/1p3b2/2p1p1pP/1BPPp3/1PK2Q2/P4P1P/RN5q w - - 2 26	f3h1	Stops a checkmate threat (the queen on h1 goes to c1, mate). | Wins the queen on h1 for free: nothing defends it. | Moves the queen on f3 out of danger. | Protects the pawn on h2, which was under attack.	Leaves the pawn on h5 unprotected. | Does not deal with the attack on the bishop on b4.
+rn4n1/p4k1r/1p3b2/2p1p1pP/1BPPp3/1PK5/P4P1P/RN5Q w - - 1 27	h2h4	Challenges the pawn on g5: a pawn break that opens lines.	Does not deal with the attack on the bishop on b4.
+rn1b2n1/5k1r/pp6/2p1p1pP/1BPPp2P/1PK5/P4PQ1/RN6 w - - 0 29	f2f3	Attacks the pawn on e4, which is not defended well enough. | Challenges the pawn on e4: a pawn break that opens lines.	Does not deal with the attack on the bishop on b4.
+rn1b2n1/5k2/p6r/1pp1p1pP/1BPPp2P/1PK2P2/P3Q3/RN6 b - - 1 31	d8a5	Pins the bishop on b4 to the king: it is not allowed to move.	Puts the bishop on a5 where it can be taken. | Does not deal with the attack on the pawn on c5.
+rn4n1/5k2/p6r/bpp1p1pP/1BPPp2P/1PK2P2/P3Q3/RN6 w - - 2 32	e2c2	Attacks the pawn on e4, which is not defended well enough.	Leaves the pawn on f3 unprotected. | Does not deal with the attack on the bishop on b4.
+rn1b2n1/5k2/p3r3/1pp1p2P/1BPPp1pP/NPK2P2/P7/RQ6 b - - 5 35	c5d4	Moves the pawn on c5 out of danger. | Gives check, so the opponent must answer it before anything else. | Pushes the passed pawn: nothing can stop it with a pawn, and it is 3 squares from promoting. | Takes space in the centre, where pieces have the most room.	Does not deal with the attack on the pawn on e4.
+rn1b2n1/5k2/p3r3/1p2p2P/1BPpp1pP/NPK2P2/P7/RQ6 w - - 0 36	c3c2	Gets the king out of check to a safe square.	Does not deal with the attack on the pawn on f3.
+rn4n1/5k2/p3r3/1p2p1bP/1BPpp1pP/NP3P2/P1K5/RQ6 w - - 2 37	b1e1	Protects the pawn on h4, which was under attack. | Attacks the pawn on e4, which is not defended well enough.	Does not deal with the attack on the pawn on f3.
+rn4n1/5k2/p3r2b/1p2p2P/1BPpp1pP/NP3P2/P1K5/R3Q3 w - - 4 38	a1b1	Stockfish’s top move in this position.	Does not deal with the attack on the pawn on f3.
+rn4n1/5k2/p4r1b/1p2p2P/1BPpp1pP/NP3P2/P1K5/1R2Q3 w - - 6 39	e1c3	Protects the pawn on f3, which was under attack.	Puts the queen on c3 where it can be taken.
+rn4n1/5k2/p4r1b/1p2p2P/1BPpp1pP/NPQ2P2/P1K5/1R6 b - - 7 39	f6f3	Skewer: the queen on c3 must move away, exposing the pawn on b3 behind it. | Protects the pawn on e4, which was under attack. | Attacks the queen on c3, which is not defended well enough. | Creates a passed pawn on e4.	
+rn3Bn1/8/p3kr1b/1pP1p2P/3pp1pP/NPQ5/P1K5/1R6 w - - 1 42	a3c4	Improves the knight: your pieces get 7 more squares to use.	Puts the knight on c4 where it can be taken. | Does not deal with the attack on the queen on c3.
+rn3Bn1/8/p3kr1b/1pP1p2P/2N1p1pP/1P1Q4/P1K5/1R6 b - - 0 43	e6f5	Protects the pawn on e4, which was under attack.	
+rn3Bn1/8/p4r1b/1pP1pk1P/2N1Q1pP/1P6/P1K5/1R6 b - - 0 44	f5e6	Gets the king out of check to a safe square.	Leaves the pawn on g4 unprotected. | Does not deal with the attack on the rook on a8.

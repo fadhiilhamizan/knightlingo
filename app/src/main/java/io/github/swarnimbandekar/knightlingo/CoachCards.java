@@ -36,6 +36,14 @@ final class CoachCards {
         return glyph.isEmpty() ? words : glyph + " " + words;
     }
 
+    /** A titled list of reasons under a note, or nothing when there are none (as bullets() in coach.js). */
+    static String bullets(String title, List<String> reasons, int limit) {
+        if (reasons == null || reasons.isEmpty()) return "";
+        StringBuilder text = new StringBuilder("\n\n").append(title);
+        for (String reason : reasons.subList(0, Math.min(limit, reasons.size()))) text.append("\n• ").append(reason);
+        return text.toString();
+    }
+
     private static String title(Coach.Entry entry) {
         return ((entry.moveLabel() == null ? "" : entry.moveLabel() + " ") + entry.san()).trim();
     }
@@ -52,7 +60,8 @@ final class CoachCards {
         Coach.Kind kind = entry.kind();
         String badge = kind.icon + " " + kind.label;
         if (kind == Coach.Kind.BEST) {
-            String note = entry.san().equals(entry.bestSan()) ? "Same move Stockfish picked." : "As strong as Stockfish’s pick.";
+            String note = (entry.san().equals(entry.bestSan()) ? "Same move Stockfish picked." : "As strong as Stockfish’s pick.")
+                    + bullets("Why it works:", entry.why(), 4);
             List<String[]> rows = new ArrayList<>();
             rows.add(new String[]{"Eval", Coach.formatScore(entry.after())});
             return new Card(caption, badge, kind.tone, title(entry), note, null, List.of(), rows);
@@ -68,7 +77,9 @@ final class CoachCards {
         List<String[]> rows = new ArrayList<>();
         rows.add(new String[]{"Eval", Coach.formatScore(entry.before()) + " → " + Coach.formatScore(entry.after())});
         if (entry.line() != null && !entry.line().isEmpty()) rows.add(new String[]{"Best line", entry.line()});
-        return new Card(caption, badge, kind.tone, title(entry), "Better: " + better(entry), diagram, legend, rows);
+        String note = "Better: " + better(entry) + bullets("What went wrong:", entry.problems(), 4)
+                + bullets("Why the better move works:", entry.why(), 3);
+        return new Card(caption, badge, kind.tone, title(entry), note, diagram, legend, rows);
     }
 
     /**
@@ -78,9 +89,9 @@ final class CoachCards {
     static Card opponent(Coach.Entry entry) {
         Coach.Kind kind = entry.kind();
         String note;
-        if (kind == Coach.Kind.BEST || kind == Coach.Kind.GOOD) note = "A solid move.";
+        if (kind == Coach.Kind.BEST || kind == Coach.Kind.GOOD) note = "A solid move." + bullets("What it does:", entry.why(), 4);
         else {
-            note = "Better for them: " + better(entry);
+            note = "Better for them: " + better(entry) + bullets("What it does:", entry.why(), 4);
             if (kind == Coach.Kind.MISTAKE || kind == Coach.Kind.BLUNDER) note += "\nThey slipped. Look for a way to punish it!";
         }
         return new Card("Opponent’s last move", kind.icon + " " + kind.label, kind.tone, title(entry), note, null, List.of(), List.of());
@@ -98,7 +109,9 @@ final class CoachCards {
         if (result != null && result.score() != null) rows.add(new String[]{"Eval", Coach.formatScore(result.score())});
         String line = result == null ? "" : Coach.lineOf(fen, result.variation(), 4);
         if (!line.isEmpty()) rows.add(new String[]{"Line", line});
-        return new Card("Best move · follow the arrow", null, null, moveLine(fen, tip.move()), tip.feature(), null, List.of(), rows);
+        String why = tip.feature();
+        if (tip.reasons() != null && !tip.reasons().isEmpty()) why = "• " + String.join("\n• ", tip.reasons());
+        return new Card("Best move · follow the arrow", null, null, moveLine(fen, tip.move()), "Why:\n" + why, null, List.of(), rows);
     }
 
     /** A plain card holding one note. */

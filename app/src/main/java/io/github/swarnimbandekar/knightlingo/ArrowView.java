@@ -14,6 +14,9 @@ final class ArrowView extends View {
     private String move;
     private boolean whiteBottom;
     private boolean capture;
+    private final Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private BoardVision.Observation labelBoard;
+    private boolean labelWhiteBottom;
 
     ArrowView(Context context) {
         super(context);
@@ -28,9 +31,33 @@ final class ArrowView extends View {
         invalidate();
     }
 
+    /** Shows a–h and 1–8 on this board (screen coordinates), or hides them with null. */
+    void labels(BoardVision.Observation board, boolean whiteBottom) {
+        boolean same = board == null ? labelBoard == null : labelBoard != null && labelWhiteBottom == whiteBottom
+                && board.left() == labelBoard.left() && board.top() == labelBoard.top() && board.size() == labelBoard.size();
+        if (same) return;
+        labelBoard = board;
+        labelWhiteBottom = whiteBottom;
+        invalidate();
+    }
+
     @Override protected void onDraw(Canvas canvas) {
-        if (board == null || move == null || move.length() < 4) return;
         getLocationOnScreen(location);
+        if (labelBoard != null) {
+            labelPaint.setTypeface(Ui.weight(800));
+            labelPaint.setTextAlign(Paint.Align.LEFT);
+            for (BoardLabels.Label label : BoardLabels.labels(labelBoard.left(), labelBoard.top(), labelBoard.size(), labelWhiteBottom)) {
+                labelPaint.setTextSize(label.size());
+                labelPaint.setStyle(Paint.Style.STROKE);
+                labelPaint.setStrokeWidth(label.size() * .16f);
+                labelPaint.setColor(0xa6000000);
+                canvas.drawText(label.text(), label.x() - location[0], label.y() - location[1], labelPaint);
+                labelPaint.setStyle(Paint.Style.FILL);
+                labelPaint.setColor(0xffffffff);
+                canvas.drawText(label.text(), label.x() - location[0], label.y() - location[1], labelPaint);
+            }
+        }
+        if (board == null || move == null || move.length() < 4) return;
         float cell = board.size() / 8f;
         float startX = x(move.charAt(0), cell) - location[0];
         float startY = y(move.charAt(1), cell) - location[1];
