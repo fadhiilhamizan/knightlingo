@@ -34,7 +34,8 @@ foreach ($tool in @($zipalign, $apksigner)) {
 Push-Location -LiteralPath $projectDir
 try {
     if (-not (Test-Path -LiteralPath 'local.properties')) {
-        Set-Content -LiteralPath 'local.properties' -Value ('sdk.dir=' + $sdkDir.Replace('\', '/').Replace(':', '\:')) -Encoding utf8
+        # No byte-order mark: Gradle would read the key as "\uFEFFsdk.dir" and miss it.
+        [System.IO.File]::WriteAllText((Join-Path $projectDir 'local.properties'), ('sdk.dir=' + $sdkDir.Replace('\', '/').Replace(':', '\:') + "`n"), [System.Text.UTF8Encoding]::new($false))
     }
     & '.\gradlew.bat' :app:assembleRelease :app:lintRelease :app:testDebugUnitTest --console=plain
     if ($LASTEXITCODE -ne 0) { throw "Release build failed with exit code $LASTEXITCODE" }
