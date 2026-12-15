@@ -741,7 +741,6 @@ public final class TipService extends Service {
         inputWait = "";
         inputWaitAt = -1;
         Log.i(TAG, "AUTO_PAUSED " + message);
-        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show();
         showCurrentTip();
     }
 
