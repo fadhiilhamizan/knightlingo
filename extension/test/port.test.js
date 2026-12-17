@@ -7,7 +7,7 @@ import { gunzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { Chess } from 'chess.js';
 import { BoardVision, Observation, frameFromPixels } from '../src/vision.js';
-import { GameTracker } from '../src/tracker.js';
+import { GameTracker, WAITING_FRAMES } from '../src/tracker.js';
 import { AutoPlay } from '../src/autoplay.js';
 import { explain } from '../src/movetip.js';
 
@@ -168,6 +168,16 @@ test('a fresh tab never guesses whose turn it is without the tint', () => {
   assert.equal(tracker.lastEvent, 'midgame-turn-unclear');
 });
 
+test('an untinted board that waits long is the player\'s turn (a daily puzzle)', () => {
+  const board = new Chess();
+  for (const san of ['e4', 'e5', 'Nf3', 'Nc6']) board.move(san);
+  const tracker = new GameTracker();
+  let started = false;
+  for (let i = 0; i < WAITING_FRAMES && !started; i++) started = tracker.accept(observation(board.fen(), true));
+  assert.ok(started);
+  assert.equal(tracker.fen().split(' ')[1], 'w');
+});
+
 test('a fresh tab takes the en passant square from a tinted double pawn step', () => {
   const board = new Chess('4k3/8/8/8/5p2/8/4P3/4K3 w - - 0 1');
   board.move('e4');
@@ -279,3 +289,33 @@ test('auto-play taps rotated squares and reports its own checkmate', () => {
   assert.ok(auto.waitingForNextGame());
 });
 
+
+test('a mid-game board with a doubtful square starts from the best legal filling', () => {
+  // The king in check glows and reads as a doubtful pawn: the missing king fills the square.
+  const board = new Chess('rnbqkbnr/ppp2ppp/8/3pp2Q/4P3/8/PPPP1PPP/RNB1KBNR b KQkq - 1 3');
+  const seen = observation(board.fen(), true);
+  seen.uncertain[4] = true; seen.cells[4] = 'p'; seen.seconds = new Array(64).fill('.'); seen.seconds[4] = 'n';
+  const tracker = new GameTracker();
+  let started = false;
+  for (let i = 0; i < WAITING_FRAMES && !started; i++) started = tracker.accept(seen);
+  assert.ok(started, tracker.lastEvent);
+  assert.equal(tracker.fen().split(' ')[0], board.fen().split(' ')[0]);
+});
+
+test('a moved piece still held enlarged over its square is not taken as played', () => {
+  const board = new Chess('rnbqkbnr/ppp2ppp/8/8/3p4/2N2N2/PPP2PPP/R1BQKB1R w KQkq - 0 6');
+  const tracker = new GameTracker();
+  accept(tracker, observation(board.fen(), true, 'd4'));
+  const before = tracker.fen();
+  board.move('Qxd4');
+  const held = observation(board.fen(), true);
+  held.selectedCell = 4 * 8 + 3; // d4, drawn enlarged
+  tracker.accept(held);
+  tracker.accept(held);
+  assert.equal(tracker.lastEvent, 'held');
+  assert.equal(tracker.fen(), before);
+  const landed = observation(board.fen(), true);
+  tracker.accept(landed);
+  tracker.accept(landed);
+  assert.equal(tracker.fen().split(' ')[0], board.fen().split(' ')[0]);
+});

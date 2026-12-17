@@ -70,10 +70,12 @@ final class ReviewSheet {
         LinearLayout content = Ui.column(context);
         int pad = Ui.dp(context, 14);
         content.setPadding(pad, pad, pad, pad);
-        content.addView(header(title, (finished ? "Game over" : "So far") + " · " + review.mine().total() + " of your moves graded"));
+        content.addView(header(title, (finished ? "Game over" : "So far") + " · " + review.mine().total() + " of your moves graded"
+                + (review.autoPlayed() > 0 ? " · " + plural(review.autoPlayed(), "move") + " by Auto-play, not graded" : "")));
         Coach.Summary mine = review.mine();
         if (mine.accuracy() == null) {
-            Ui.add(content, empty("No moves graded yet.\nTurn on 🎓 Learn and play your own moves."), 12);
+            Ui.add(content, empty("No moves graded yet.\n" + (review.autoPlayed() > 0
+                    ? "Auto-play made your moves; play your own to have them graded." : "Turn on 🎓 Learn and play your own moves.")), 12);
         } else {
             addSummary(content, mine);
             Ui.add(content, section("Moves to learn from · tap to see the board"), 14);
@@ -92,10 +94,13 @@ final class ReviewSheet {
         Rect screen = windows.getMaximumWindowMetrics().getBounds();
         int width = Math.min(Ui.dp(context, WIDTH_DP), screen.width() - Ui.dp(context, 16));
         int margin = Ui.dp(context, 12), edge = Ui.dp(context, 8);
-        int x = screen.width() - width - Ui.dp(context, 16), y = Ui.dp(context, 16), maxHeight = screen.height() - Ui.dp(context, 64);
+        // Duolingo's result bar (Continue, Review) fills the bottom of the screen after a game: the
+        // card stops above it, so the button stays tappable.
+        int resultBar = Ui.dp(context, 128);
+        int x = screen.width() - width - Ui.dp(context, 16), y = Ui.dp(context, 16), maxHeight = screen.height() - y - resultBar;
         Rect dock = anchor.get();
         if (dock != null) {
-            int below = screen.height() - dock.bottom - margin - Ui.dp(context, 48);
+            int below = screen.height() - dock.bottom - margin - resultBar;
             int above = dock.top - margin - Ui.dp(context, 32);
             x = dock.left;
             if (below >= Ui.dp(context, 260) || below >= above) { y = dock.bottom + margin; maxHeight = below; }
@@ -416,7 +421,7 @@ final class ReviewSheet {
             String trend = all.trend() == null ? "" : all.trend() > 0 ? " · ▲ " + all.trend() + "% lately"
                     : all.trend() < 0 ? " · ▼ " + -all.trend() + "% lately" : " · steady lately";
             Ui.add(content, Ui.text(context, all.games() + (all.games() > 1 ? " games · " : " game · ") + all.average() + "% average" + trend, 13, Ui.TEXT, true), 0);
-            Ui.add(content, Ui.text(context, all.perGame() + " mistakes a game" + (all.favourite() == null ? "" : " · most played: " + all.favourite()), 12, SOFT, true), 2);
+            Ui.add(content, Ui.text(context, all.perGame() + " mistakes a finished game" + (all.favourite() == null ? "" : " · most played: " + all.favourite()), 12, SOFT, true), 2);
             if (all.recent().size() >= 2) {
                 StringBuilder last = new StringBuilder("Last games: ");
                 for (int i = 0; i < all.recent().size(); i++) last.append(i == 0 ? "" : " · ").append(all.recent().get(i)).append('%');
@@ -435,7 +440,7 @@ final class ReviewSheet {
         Ui.add(content, section("Opponent"), 14);
         int slips = opponent.counts().get(Coach.Kind.BLUNDER) + opponent.counts().get(Coach.Kind.MISTAKE);
         LinearLayout top = new LinearLayout(context);
-        top.addView(Ui.text(context, Math.round(opponent.accuracy()) + "% accuracy · " + opponent.total() + " moves", 13, Ui.TEXT, true),
+        top.addView(Ui.text(context, Math.round(opponent.accuracy()) + "% accuracy · " + plural(opponent.total(), "move"), 13, Ui.TEXT, true),
                 new LinearLayout.LayoutParams(0, -2, 1));
         top.addView(Ui.text(context, slips == 0 ? "no mistakes" : slips + (slips > 1 ? " mistakes" : " mistake"), 13,
                 slips == 0 ? Ui.GREEN : Ui.RED, true));
@@ -466,4 +471,7 @@ final class ReviewSheet {
             super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(cap, MeasureSpec.AT_MOST));
         }
     }
+
+    /** "1 move", "3 moves". */
+    private static String plural(int count, String one) { return count + " " + one + (count == 1 ? "" : "s"); }
 }

@@ -111,7 +111,11 @@ final class AutoPlay {
     private Action issue(Position position, long now) {
         origin = position;
         int source = ((y(0) - origin.top()) * 8 / origin.size()) * 8 + (x(0) - origin.left()) * 8 / origin.size();
-        pending = new Action(++id, origin.fen(), move, x(0), y(0), x(2), y(2), origin.selectedCell() == source, ++attempts);
+        int target = ((y(2) - origin.top()) * 8 / origin.size()) * 8 + (x(2) - origin.left()) * 8 / origin.size();
+        // Picked up already, or held over its square after a tap that did not land: only the
+        // destination is tapped again.
+        boolean picked = origin.selectedCell() == source || origin.selectedCell() == target;
+        pending = new Action(++id, origin.fen(), move, x(0), y(0), x(2), y(2), picked, ++attempts);
         stage = Stage.MOVING;
         phaseAt = now;
         return pending;

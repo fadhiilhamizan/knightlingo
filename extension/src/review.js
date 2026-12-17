@@ -9,11 +9,15 @@ import { evalPath } from './gamerecord.js';
 const TONES = { green: '#58cc02', yellow: '#ffc800', red: '#ff4b4b' };
 const KIND_COLORS = { best: '#58cc02', good: '#89e219', inaccuracy: '#ffc800', mistake: '#ff9600', blunder: '#ff4b4b' };
 const WIDTH = 296;
+/** "1 move", "3 moves". */
+const plural = (count, one, many = one + 's') => `${count} ${count === 1 ? one : many}`;
+/** The widest board that fits inside the padding and a vertical scrollbar. */
+const BOARD = WIDTH - 28 - 18;
 
 const CSS = `
 :host { all: initial; }
 .card {
-  position: fixed; z-index: 2147483646; width: ${WIDTH}px; box-sizing: border-box; overflow: auto; padding: 14px;
+  position: fixed; z-index: 2147483646; width: ${WIDTH}px; box-sizing: border-box; overflow: hidden auto; scrollbar-gutter: stable; padding: 14px;
   border-radius: 18px; background: rgba(19, 31, 36, .96); border: 1px solid rgba(255, 255, 255, .14);
   box-shadow: 0 10px 30px rgba(0, 0, 0, .45); color: #fff;
   font: 700 13px/1.35 "Nunito", "DIN Next Rounded", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -69,7 +73,7 @@ function opponentSection(opponent) {
   return ['div', { class: 'opponent' },
     ['div', { class: 'section' }, 'Opponent'],
     ['div', { class: 'top' },
-      ['span', `${Math.round(opponent.accuracy)}% accuracy · ${opponent.total} moves`],
+      ['span', `${Math.round(opponent.accuracy)}% accuracy · ${plural(opponent.total, 'move')}`],
       ['span', { style: `color:${slips ? KIND_COLORS.blunder : KIND_COLORS.best}` }, slips ? `${slips} mistake${slips > 1 ? 's' : ''}` : 'no mistakes']],
     worst && ['div', { class: 'better' }, 'Their biggest slip: ', ['b', { style: `color:${KIND_COLORS[worst.kind]}` }, `${worst.moveLabel} ${worst.san} ${GRADES[worst.kind].icon}`],
       ` · better ${worst.bestSan}`]];
@@ -119,7 +123,7 @@ function replaySection(game, graded, ply, go, copied, onCopy, onLichess) {
         ['br'], ['small', { style: 'color:#93a5ad' }, `${ply} / ${last}`]],
       ['button', { 'aria-label': 'Next move', disabled: ply === last, on: { click: () => go(ply + 1) } }, '›'],
       ['button', { 'aria-label': 'Last move', disabled: ply === last, on: { click: () => go(last) } }, '⏭']],
-    ['div', { class: 'board' }, miniBoard(move ? move.before : positions[0], { whiteBottom, size: 268, arrows })],
+    ['div', { class: 'board' }, miniBoard(move ? move.before : positions[0], { whiteBottom, size: BOARD, arrows })],
     entry && entry.kind !== 'best' && entry.kind !== 'good' && entry.bestUci
       ? ['div', { class: 'why' }, 'Better: ', ['b', { style: 'color:#58cc02' }, moveWords(entry.fen, entry.bestUci)]] : null,
     ['div', { class: 'tools' },
@@ -136,7 +140,7 @@ function statsSection(extras, onPractise) {
   if (stats) {
     const trend = stats.trend === null ? '' : stats.trend > 0 ? ` · ▲ ${stats.trend}% lately` : stats.trend < 0 ? ` · ▼ ${-stats.trend}% lately` : ' · steady lately';
     parts.push(['div', `${stats.games} game${stats.games > 1 ? 's' : ''} · ${stats.average}% average${trend}`]);
-    parts.push(['div', { class: 'better' }, `${stats.perGame} mistakes a game` + (stats.favourite ? ` · most played: ${stats.favourite}` : '')]);
+    parts.push(['div', { class: 'better' }, `${stats.perGame} mistakes a finished game` + (stats.favourite ? ` · most played: ${stats.favourite}` : '')]);
     if (stats.recent.length >= 2) {
       const w = 268, h = 28, step = w / (stats.recent.length - 1);
       const points = stats.recent.map((a, i) => `${(i * step).toFixed(1)},${(h - (a / 100) * h).toFixed(1)}`).join(' ');
@@ -171,18 +175,40 @@ export function createReviewCard({ anchor, extras = () => null, onPractise = () 
     }
     left = Math.max(8, Math.min(vw - WIDTH - 8, left));
     top = Math.max(8, Math.min(vh - 200, top));
+    // Never over Duolingo's own buttons, such as Continue on the result bar after a game: the card
+    // ends above them, or moves to the other side of the dock when that leaves too little room.
+    let bottom = lowestFree(left, top, vh);
+    if (dock && bottom - top < 200) {
+      const other = left >= dock.left ? Math.max(8, dock.left - WIDTH - margin) : Math.min(vw - WIDTH - 8, dock.right + margin);
+      const otherBottom = lowestFree(other, dock.top, vh);
+      if (otherBottom - dock.top > bottom - top) { left = other; top = dock.top; bottom = otherBottom; }
+    }
     card.style.left = left + 'px';
     card.style.top = top + 'px';
-    card.style.maxHeight = (vh - top - 16) + 'px';
+    card.style.maxHeight = Math.max(160, bottom - top) + 'px';
   }
+
+  /** How far down a card at (left, top) may reach before it would cover one of the page's buttons. */
+  function lowestFree(left, top, vh) {
+    let bottom = vh - 16;
+    for (const button of document.querySelectorAll('button, a[role="button"]')) {
+      const box = button.getBoundingClientRect();
+      if (!box.width || !box.height || box.top <= top + 40 || box.top >= bottom) continue;
+      if (box.right <= left || box.left >= left + WIDTH) continue;
+      bottom = box.top - 8;
+    }
+    return bottom;
+  }
+  // Duolingo's result bar slides in after the game ends: keep checking while the card is open.
+  let watcher = 0;
   const onResize = () => { if (!card.hidden) place(); };
   let shown = null, ply = 0, copied = '';
   window.addEventListener('resize', onResize);
 
   return {
     visible: () => !card.hidden,
-    hide() { card.hidden = true; },
-    destroy() { host.remove(); window.removeEventListener('resize', onResize); },
+    hide() { card.hidden = true; clearInterval(watcher); },
+    destroy() { host.remove(); clearInterval(watcher); window.removeEventListener('resize', onResize); },
     /**
      * @param summary the player's graded moves (Review.summary())
      * @param opponent the opponent's, graded in Learn mode too; optional
@@ -197,6 +223,8 @@ export function createReviewCard({ anchor, extras = () => null, onPractise = () 
       draw();
       card.hidden = false;
       place();
+      clearInterval(watcher);
+      watcher = setInterval(onResize, 1000);
     },
   };
 
@@ -205,11 +233,13 @@ export function createReviewCard({ anchor, extras = () => null, onPractise = () 
     {
       const header = ['header',
         ['div', { class: 'titles' }, ['h2', title],
-          ['div', { class: 'sub' }, `${finished ? 'Game over' : 'So far'} · ${summary.total} of your moves graded`]],
-        ['button', { class: 'close', 'aria-label': 'Close', on: { click: () => { card.hidden = true; } } }, '✕']];
+          ['div', { class: 'sub' }, `${finished ? 'Game over' : 'So far'} · ${plural(summary.total, 'of your moves', 'of your moves')} graded`
+            + (summary.autoPlayed ? ` · ${plural(summary.autoPlayed, 'move')} by Auto-play, not graded` : '')]],
+        ['button', { class: 'close', 'aria-label': 'Close', on: { click: () => { card.hidden = true; clearInterval(watcher); } } }, '✕']];
       let content;
       if (summary.accuracy === null) {
-        content = ['div', { class: 'empty', style: 'margin-top:12px' }, 'No moves graded yet.', ['br'], 'Turn on 🎓 Learn and play your own moves.'];
+        content = ['div', { class: 'empty', style: 'margin-top:12px' }, 'No moves graded yet.', ['br'],
+          summary.autoPlayed ? 'Auto-play made your moves; play your own to have them graded.' : 'Turn on 🎓 Learn and play your own moves.'];
       } else {
         const accuracy = Math.round(summary.accuracy);
         const tone = accuracy >= 80 ? TONES.green : accuracy >= 60 ? TONES.yellow : TONES.red;
@@ -226,7 +256,7 @@ export function createReviewCard({ anchor, extras = () => null, onPractise = () 
               ['div', { class: 'better' }, 'Better: ', ['b', m.fen ? moveWords(m.fen, m.bestUci) : m.bestSan],
                 ` · ${formatScore(m.before)} → ${formatScore(m.after)}`]],
             m.fen && m.uci && m.bestUci && [
-              ['div', { class: 'board' }, miniBoard(m.fen, { whiteBottom: m.whiteBottom !== false, size: 244, arrows: [
+              ['div', { class: 'board' }, miniBoard(m.fen, { whiteBottom: m.whiteBottom !== false, size: BOARD - 8, arrows: [
                 { from: m.uci.slice(0, 2), to: m.uci.slice(2, 4), color: ARROW_COLORS.played },
                 { from: m.bestUci.slice(0, 2), to: m.bestUci.slice(2, 4), color: ARROW_COLORS.better }] })],
               ['div', { class: 'legend' },

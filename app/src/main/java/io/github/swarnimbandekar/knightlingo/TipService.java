@@ -97,8 +97,10 @@ public final class TipService extends Service {
     private String hintFen;
     private int hintStep = 1;
     /** The opponent's option shown on the options card's board, for the position it was picked in. */
-    private String optionPickFen;
-    private int optionPick;
+    /** The option shown on the board per position (Opponent's options · 1 2 3…), live or in the history. */
+    private final java.util.LinkedHashMap<String, Integer> optionPicks = new java.util.LinkedHashMap<>() {
+        @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, Integer> eldest) { return size() > 40; }
+    };
     /** Earlier dock cards, for ‹ › above the card; a new game starts it afresh. */
     private final InfoHistory history = new InfoHistory();
     private int historyGame = -1;
@@ -451,7 +453,7 @@ public final class TipService extends Service {
                 observation = new BoardVision.Observation(Math.round(observation.left() * scale),
                         Math.round(observation.top() * scale) + offset, Math.round(observation.size() * scale),
                         observation.cells(), observation.error(), observation.selectedCell(), observation.uncertain(),
-                        observation.highlight());
+                        observation.highlight(), observation.seconds());
             }
             if (fullDisplay) {
                 cleanObservation = observation;
@@ -530,11 +532,15 @@ public final class TipService extends Service {
                 searchStopped = false;
                 searchingFen = fen;
                 StockfishEngine.Result result;
-                try { result = engine.analyze(fen, lines, engineMs); } finally { searchingFen = null; }
+                GameRecord.Line line = request.line();
+                try {
+                    result = line == null ? engine.analyze(fen, lines, engineMs)
+                            : engine.analyze(fen, lines, engineMs, line.start(), line.moves());
+                } finally { searchingFen = null; }
                 if (releasing) return;
                 // Stopped early: too shallow to keep; the position is searched again when it is due.
                 if (searchStopped) { Log.i(TAG, "ENGINE_STOPPED " + fen); return; }
-                LearnSession.Analysis analysis = session.store(fen, result);
+                LearnSession.Analysis analysis = session.store(fen, result, request.seen());
                 lastError = null;
                 if (analysis.tip() != null) Log.i(TAG, "ENGINE_BESTMOVE " + result.move() + " depth=" + result.depth()
                         + " score=" + Coach.formatScore(result.score()));
@@ -565,7 +571,7 @@ public final class TipService extends Service {
         StockfishEngine running = engine;
         if (searching == null || running == null || searchStopped || searching.equals(observedFen)) return;
         boolean turnNeedsSearch = reliable && myTurn && !observedTerminal && observedFen != null
-                && (tipOn || learnOn || autoPlaying) && session.analysis(observedFen) == null;
+                && (tipOn || learnOn || autoPlaying) && session.turnNeedsSearch(observedFen);
         if (!turnNeedsSearch) return;
         searchStopped = true;
         running.stop();
@@ -665,7 +671,8 @@ public final class TipService extends Service {
         List<String> keys = new java.util.ArrayList<>();
         if (reliable && !observedTerminal && !auto.waitingForNextGame()) {
             boolean grading = learnOn && !auto.enabled();
-            Coach.Entry verdict = grading ? session.verdict() : null, theirs = grading ? session.opponentVerdict() : null;
+            // While Auto plays, the player's moves are Stockfish's and are not graded; the opponent's still are.
+            Coach.Entry verdict = grading ? session.verdict() : null, theirs = learnOn ? session.opponentVerdict() : null;
             String gradingSan = grading ? session.pendingSan() : null;
             HintSteps.Step step = ready ? currentHintStep(analysis) : null;
             Block tipBlock = !ready ? null : block("tip " + analysis.fen(), step == null
@@ -678,7 +685,7 @@ public final class TipService extends Service {
             Block optionsBlock = null;
             if (tipOn && !myTurn && observedFen != null && optionLines > 0) {
                 List<OpponentOptions.Option> options = session.options(observedFen);
-                int pick = java.util.Objects.equals(optionPickFen, observedFen) ? optionPick : 0;
+                int pick = optionPicks.getOrDefault(observedFen, 0);
                 optionsBlock = options != null && !options.isEmpty() ? block("options " + observedFen, OpponentOptions.card(options, observedFen, observedWhiteBottom, pick))
                         : block(null, CoachCards.note(options == null ? "Looking at what they can play…" : "No sensible move found for them."));
             }
@@ -705,7 +712,7 @@ public final class TipService extends Service {
         history.record(keys, cards, "move " + (observedFen == null ? "?" : observedFen.split(" ")[observedFen.split(" ").length - 1]));
         // Stepping back shows an earlier card in place of the live one; the status line stays live.
         InfoHistory.Entry earlier = history.viewing();
-        List<CoachCards.Card> showing = earlier != null ? earlier.cards : cards;
+        List<CoachCards.Card> showing = earlier != null ? withPicks(earlier.cards) : cards;
         foldLabel.setVisibility(showing.isEmpty() ? View.GONE : View.VISIBLE);
         foldLabel.setText(expanded ? "▾" : "▸");
         if (settingsOpen) showing = List.of(settings.card(practice().puzzles().size()));
@@ -782,7 +789,8 @@ public final class TipService extends Service {
         }
         ChessTouchService touch = ChessTouchService.current();
         if (touch == null) {
-            waitForInput(ChessTouchService.enabled(this) ? "Reconnecting the touch service…" : "Enable Auto-play touch permission\nin the app.", now);
+            waitForInput(ChessTouchService.enabled(this) ? "Auto-play touch is not running.\nIn Accessibility, turn Knightlingo\nAuto-play off, then on again."
+                    : "Enable Auto-play touch permission\nin the app.", now);
             return;
         }
         ChessTouchService.Foreground state = touch.foreground();
@@ -839,7 +847,7 @@ public final class TipService extends Service {
         boolean pending = auto.pending(action);
         auto.complete(action, success, SystemClock.elapsedRealtime());
         autoPlaying = auto.enabled();
-        if (success && pending) Log.i(TAG, "AUTO_MOVE_SENT " + action.move());
+        if (success && pending) { session.autoSent(action.fen(), action.move()); Log.i(TAG, "AUTO_MOVE_SENT " + action.move()); }
         else if (pending) Log.i(TAG, "AUTO_TOUCH_WAIT " + action.move());
         showCurrentTip();
     }
@@ -1044,7 +1052,7 @@ public final class TipService extends Service {
         status.addView(coordsChip, coordsParams);
         gearChip = Ui.text(this, "⚙", 16, Ui.MUTED, true);
         gearChip.setPadding(Ui.dp(this, 6), 0, Ui.dp(this, 2), 0);
-        gearChip.setOnClickListener(view -> { settingsOpen = !settingsOpen; expanded = true; styleGearChip(); showCurrentTip(); });
+        gearChip.setOnClickListener(view -> { settingsOpen = !settingsOpen; history.live(); expanded = true; styleGearChip(); showCurrentTip(); });
         status.addView(gearChip, new LinearLayout.LayoutParams(-2, -2));
         styleGearChip();
         styleCoordsChip();
@@ -1153,6 +1161,7 @@ public final class TipService extends Service {
         auto.delay = settings.number("autoDelayMs");
         engineMs = settings.number("engineMs");
         optionLines = settings.number("optionLines");
+        session.avoidDraws = settings.on("avoidDraws");
         CardViews.textScale = settings.number("textSize") / 100f;
         if (cardArea != null) cardArea.redraw(); // redraw the card at the new text size
     }
@@ -1161,8 +1170,8 @@ public final class TipService extends Service {
     private final CardViews.Listener cardListener = new CardViews.Listener() {
         @Override public void onChoice(String key, String value) {
             if (key.equals("pick-option")) {
-                optionPickFen = observedFen;
-                optionPick = Integer.parseInt(value);
+                OpponentOptions.Pick pick = OpponentOptions.parsePick(value);
+                optionPicks.put(pick.fen() != null ? pick.fen() : observedFen, pick.index());
                 showCurrentTip();
                 return;
             }
@@ -1243,6 +1252,25 @@ public final class TipService extends Service {
 
     /** A block of the card: its history key (null for a passing note) and the card. */
     private record Block(String key, CoachCards.Card card) {}
+    /**
+     * A stored history entry with its options card redrawn for the option now picked: the entry
+     * keeps the cards as they were shown, and a pick made while reading it changes only the arrows.
+     */
+    private List<CoachCards.Card> withPicks(List<CoachCards.Card> stored) {
+        List<CoachCards.Card> result = new java.util.ArrayList<>(stored.size());
+        for (CoachCards.Card card : stored) {
+            if (OpponentOptions.isOptionsCard(card)) {
+                String fen = card.diagram().fen();
+                List<OpponentOptions.Option> options = session.options(fen);
+                if (options != null && !options.isEmpty()) {
+                    card = block("options " + fen, OpponentOptions.card(options, fen, card.diagram().whiteBottom(), optionPicks.getOrDefault(fen, 0))).card();
+                }
+            }
+            result.add(card);
+        }
+        return result;
+    }
+
     private Block block(String key, CoachCards.Card card) {
         // Blocks with a key are the foldable kinds: the key starts with the kind.
         return new Block(key, key == null ? card : card.foldable(key.split(" ")[0], folded.contains(key.split(" ")[0])));

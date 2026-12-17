@@ -66,7 +66,7 @@ export function collectLines(infos) {
 /** The search in progress: {fen, stopped}. */
 let current = null;
 
-async function search(fen, multipv, movetime) {
+async function search(fen, multipv, movetime, line) {
   if (!engine) await start();
   current = { fen, stopped: false };
   const mine = current;
@@ -75,7 +75,8 @@ async function search(fen, multipv, movetime) {
   listeners.push(info);
   try {
     engine.postMessage(`setoption name MultiPV value ${multipv}`);
-    engine.postMessage(`position fen ${fen}`);
+    // With the moves that led here the engine knows which positions repeat (a draw).
+    engine.postMessage(line ? `position fen ${line.start} moves ${line.moves.join(' ')}` : `position fen ${fen}`);
     // Several lines share the time, so a MultiPV search gets half as long again.
     const ms = Math.round(multipv > 1 ? movetime * 1.5 : movetime);
     const best = await command(`go movetime ${ms}`, 'bestmove ', ms + 8000);
@@ -102,12 +103,21 @@ export function cancel(fen) {
   return true;
 }
 
+/** A {start, moves} line from a message, or null when it is not one. */
+function validLine(line) {
+  if (!line || typeof line.start !== 'string' || !Array.isArray(line.moves) || !line.moves.length) return null;
+  if (!/^[\w/]+ [wb] [-KQkq]+ [-a-h1-8]+( \d+ \d+)?$/.test(line.start)) return null;
+  if (!line.moves.every((move) => typeof move === 'string' && /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(move))) return null;
+  return { start: line.start, moves: line.moves.slice(-400) };
+}
+
 /**
  * Analyses one position; searches queue up and run one at a time. Rejects on engine failure.
  * multipv > 1 also returns {lines: [{move, variation, score, depth}]}, the best few moves.
+ * line, {start, moves: [uci]}, gives the moves that led to fen.
  */
-export function analyze(fen, multipv = 1, movetime = 1000) {
-  const run = queue.then(() => search(fen, multipv, movetime));
+export function analyze(fen, multipv = 1, movetime = 1000, line = null) {
+  const run = queue.then(() => search(fen, multipv, movetime, validLine(line)));
   queue = run.catch(() => { reset(); });
   return run;
 }

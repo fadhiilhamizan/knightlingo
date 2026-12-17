@@ -21,8 +21,16 @@ final class BoardVision {
      * {@code uncertain} marks cells (bit = index) whose piece could not be confirmed, e.g. a check glow.
      * {@code highlight} is the tinted square of the last move's destination, or -1 when none is seen.
      */
-    record Observation(int left, int top, int size, char[] cells, double error, int selectedCell, long uncertain, int highlight) {
+    record Observation(int left, int top, int size, char[] cells, double error, int selectedCell, long uncertain, int highlight,
+                       char[] seconds) {
+        Observation(int left, int top, int size, char[] cells, double error, int selectedCell, long uncertain, int highlight) {
+            this(left, top, size, cells, error, selectedCell, uncertain, highlight, null);
+        }
         Observation(int left, int top, int size, char[] cells, double error, int selectedCell, long uncertain) { this(left, top, size, cells, error, selectedCell, uncertain, -1); }
+        /** Each square's runner-up piece ('.' when none), for filling in doubtful squares. */
+        char second(int cell) { return seconds == null ? '.' : seconds[cell]; }
+        /** The same frame with its unconfirmed squares filled in, now certain. */
+        Observation resolvedWith(char[] filled) { return new Observation(left, top, size, filled, error, selectedCell, 0, highlight, seconds); }
         Observation(int left, int top, int size, char[] cells, double error, int selectedCell) { this(left, top, size, cells, error, selectedCell, 0); }
         Observation(int left, int top, int size, char[] cells, double error) { this(left, top, size, cells, error, -1); }
         boolean certain() { return uncertain == 0; }
@@ -84,12 +92,14 @@ final class BoardVision {
     private Bounds previousBounds;
     private int previousWidth, previousHeight;
     private static final float[] PIECE_SCALES = {1f, 1.20f, 1.28f, 1.36f};
-    private record Match(char piece, double error, double margin, float scale, double normalError) {
+    /** {@code second}: the next best piece; {@code settled}: a colour tie the piece's outline decided. */
+    private record Match(char piece, double error, double margin, float scale, double normalError, char second, boolean settled) {
+        Match(char piece, double error, double margin, float scale, double normalError) { this(piece, error, margin, scale, normalError, '.', false); }
         /**
          * A close fit, or a slightly looser one that no other piece comes near: other renderers (the
          * web art in browsers, some phone scalers) draw the pieces a little differently.
          */
-        boolean confident() { return error <= .032 && margin >= .002 || error <= .045 && margin >= .012; }
+        boolean confident() { return error <= .032 && margin >= .002 || error <= .045 && margin >= .012 || settled && error <= .045; }
         /**
          * A selected piece is drawn enlarged. Phone art matches its template closely (error < 0.02);
          * otherwise a much better fit at a larger scale is the evidence instead.
@@ -116,6 +126,12 @@ final class BoardVision {
     }
     String lastIssue = "";
     private static final int MAX_UNCERTAIN = 3;
+    /** Colour fits this close are a tie: the piece's outline decides between the two (see classify). */
+    private static final double TIE_MARGIN = .002;
+    /** How much better one outline must fit for it to settle a tie. */
+    private static final double SHAPE_GAP = .005;
+    /** Each piece's outline by lower-case letter, from the white template: both colours share their shape. */
+    private final java.util.Map<Character, boolean[]> shapes = new java.util.HashMap<>();
 
     BoardVision(InputStream input) throws IOException {
         try (DataInputStream data = new DataInputStream(input)) {
@@ -130,6 +146,9 @@ final class BoardVision {
                 data.readFully(templates[i]);
             }
         }
+        for (int i = 0; i < names.length; i++) {
+            if (Character.isUpperCase(names[i])) shapes.put(Character.toLowerCase(names[i]), outline(templates[i], n));
+        }
     }
 
     Observation read(Frame frame) {
@@ -141,6 +160,8 @@ final class BoardVision {
         int width = bounds.size(), bestStart = bounds.top();
         int visibleTop = bounds.visibleTop(), visibleBottom = bounds.visibleBottom();
         char[] cells = new char[64];
+        char[] seconds = new char[64];
+        java.util.Arrays.fill(seconds, '.');
         double worst = 0;
         int whiteKings = 0, blackKings = 0;
         int[] backgrounds = backgrounds(frame, bestStart);
@@ -178,6 +199,7 @@ final class BoardVision {
                     match = classify(frame, x, y, cell, backgrounds, selection);
                 }
                 cells[row * 8 + col] = match.piece();
+                seconds[row * 8 + col] = match.second();
                 if (!match.confident()) {
                     // A check glow, hint tint or small overlay can spoil one square. Keep the rest of
                     // the board; GameTracker resolves the doubtful squares from the legal moves.
@@ -202,7 +224,7 @@ final class BoardVision {
         int selected = selection == null ? -1 : Math.round((selection.top() - bestStart) / cell) * 8 + Math.round(selection.left() / cell);
         int highlight = highlight(frame, bestStart, cell, backgrounds, selection, cells, visibleTop, visibleBottom);
         if (open == 0) lastIssue = "";
-        return new Observation(bounds.left(), bestStart, width, cells, worst, selected, uncertain, highlight);
+        return new Observation(bounds.left(), bestStart, width, cells, worst, selected, uncertain, highlight, seconds);
     }
 
     /**
@@ -552,13 +574,40 @@ final class BoardVision {
                 if (error < errors[i]) { errors[i] = error; scales[i] = scale; }
             }
         }
-        int bestIndex = 0;
+        int bestIndex = 0, secondIndex = 1;
         double best = Double.MAX_VALUE, second = Double.MAX_VALUE;
         for (int i = 0; i < templates.length; i++) {
-            if (errors[i] < best) { second = best; best = errors[i]; bestIndex = i; }
-            else if (errors[i] < second) second = errors[i];
+            if (errors[i] < best) { second = best; secondIndex = bestIndex; best = errors[i]; bestIndex = i; }
+            else if (errors[i] < second) { second = errors[i]; secondIndex = i; }
         }
-        return new Match(names[bestIndex], best, second - best, scales[bestIndex], normalError);
+        char piece = names[bestIndex], other = names[secondIndex];
+        boolean settled = false;
+        // Two different pieces fit the colours almost equally well (a web piece drawn a little
+        // differently from its template): the one whose outline fits the drawn shape better wins.
+        if (second - best < TIE_MARGIN && Character.toLowerCase(piece) != Character.toLowerCase(other)) {
+            boolean[] drawn = outline(normal, n);
+            double mine = mismatch(drawn, shapes.get(Character.toLowerCase(piece)));
+            double theirs = mismatch(drawn, shapes.get(Character.toLowerCase(other)));
+            if (Math.abs(mine - theirs) >= SHAPE_GAP) {
+                settled = true;
+                if (theirs < mine) { char swap = piece; piece = other; other = swap; }
+            }
+        }
+        return new Match(piece, best, second - best, scales[bestIndex], normalError, other, settled);
+    }
+
+    /** Which of a sample's n×n pixels differ from the square's background. */
+    private static boolean[] outline(byte[] sample, int n) {
+        boolean[] shape = new boolean[n * n];
+        for (int i = 0; i < n * n; i++) shape[i] = sample[i * 3] != 0 || sample[i * 3 + 1] != 0 || sample[i * 3 + 2] != 0;
+        return shape;
+    }
+
+    /** Share of pixels where two outlines disagree. */
+    private static double mismatch(boolean[] a, boolean[] b) {
+        int differ = 0;
+        for (int i = 0; i < a.length; i++) if (a[i] != b[i]) differ++;
+        return (double) differ / a.length;
     }
 
     /**
@@ -608,7 +657,7 @@ final class BoardVision {
             if (error < bestError) { second = bestError; bestError = error; bestIndex = i; }
             else if (error < second) second = error;
         }
-        return new Match(names[bestIndex], bestError, second - bestError, 1f, bestError);
+        return new Match(names[bestIndex], bestError, second - bestError, 1f, bestError, '.', false);
     }
 
     private static int localBackground(Frame frame, float left, float top, float cell, int[] backgrounds, Selection excluded) {

@@ -5,6 +5,10 @@ const PIECE_SCALES = [1, 1.20, 1.28, 1.36];
 const MAX_UNCERTAIN = 3;
 /** Web boards can be smaller than a phone screenshot; below this no 32px template is meaningful. */
 const MIN_FRAME = 240;
+/** Colour fits this close are a tie: the piece's outline decides between the two (see classify). */
+const TIE_MARGIN = 0.002;
+/** How much better one outline must fit for it to settle a tie. */
+const SHAPE_GAP = 0.005;
 
 /** A frame over RGBA bytes (canvas ImageData) or RGB bytes (test fixtures). */
 export function frameFromPixels(width, height, data, channels = 4) {
@@ -22,8 +26,15 @@ export class Observation {
    * {@code uncertain} marks cells whose piece could not be confirmed, e.g. a check glow.
    * {@code highlight} is the tinted square of the last move's destination, or -1 when none is seen.
    */
-  constructor(left, top, size, cells, error, selectedCell = -1, uncertain = new Array(64).fill(false), highlight = -1) {
-    Object.assign(this, { left, top, size, cells, error, selectedCell, uncertain, highlight });
+  constructor(left, top, size, cells, error, selectedCell = -1, uncertain = new Array(64).fill(false), highlight = -1,
+    seconds = new Array(64).fill('.')) {
+    Object.assign(this, { left, top, size, cells, error, selectedCell, uncertain, highlight, seconds });
+  }
+
+  /** The same frame with its unconfirmed squares filled in, now certain. */
+  resolvedWith(cells) {
+    return new Observation(this.left, this.top, this.size, cells, this.error, this.selectedCell,
+      new Array(64).fill(false), this.highlight, this.seconds);
   }
 
   certain() { return !this.uncertain.includes(true); }
@@ -64,6 +75,20 @@ export class Observation {
   }
 }
 
+/** Which of a sample's n×n pixels differ from the square's background. */
+function outline(sample, n) {
+  const shape = new Uint8Array(n * n);
+  for (let i = 0; i < n * n; i++) shape[i] = sample[i * 3] || sample[i * 3 + 1] || sample[i * 3 + 2] ? 1 : 0;
+  return shape;
+}
+
+/** Share of pixels where two outlines disagree. */
+function mismatch(a, b) {
+  let differ = 0;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) differ++;
+  return differ / a.length;
+}
+
 const channel = (rgb, shift) => (rgb >> shift) & 255;
 const distance = (a, b) => Math.max(Math.abs(channel(a, 16) - channel(b, 16)),
   Math.abs(channel(a, 8) - channel(b, 8)), Math.abs(channel(a, 0) - channel(b, 0)));
@@ -73,12 +98,18 @@ function columns(source, left, width) {
 }
 
 class Match {
-  constructor(piece, error, margin, scale, normalError) { Object.assign(this, { piece, error, margin, scale, normalError }); }
+  /** {@code second}: the next best piece; {@code settled}: a colour tie the piece's outline decided. */
+  constructor(piece, error, margin, scale, normalError, second = '.', settled = false) {
+    Object.assign(this, { piece, error, margin, scale, normalError, second, settled });
+  }
   /**
    * A close fit, or a slightly looser one that no other piece comes near: browsers draw the web
    * art a little differently from the phone templates, which pushes the white pieces' error up.
    */
-  confident() { return (this.error <= 0.032 && this.margin >= 0.002) || (this.error <= 0.045 && this.margin >= 0.012); }
+  confident() {
+    return (this.error <= 0.032 && this.margin >= 0.002) || (this.error <= 0.045 && this.margin >= 0.012)
+      || (this.settled && this.error <= 0.045);
+  }
   /**
    * A selected piece is drawn enlarged. Phone art matches its template closely (error < 0.02); the
    * web art differs slightly, so there a much better fit at a larger scale is the evidence instead.
@@ -124,6 +155,12 @@ export class BoardVision {
       this.templates.push(new Uint8Array(buffer.slice(offset, offset + length)));
       offset += length;
     }
+    // Each piece's outline, from the white template: white and black pieces share their shape.
+    this.shapes = new Map();
+    for (let i = 0; i < count; i++) {
+      if (this.names[i] !== this.names[i].toUpperCase()) continue;
+      this.shapes.set(this.names[i].toLowerCase(), outline(this.templates[i], this.n));
+    }
     this.previousBounds = null;
     this.previousWidth = 0;
     this.previousHeight = 0;
@@ -138,6 +175,7 @@ export class BoardVision {
     frame = columns(frame, bounds.left, bounds.size);
     const width = bounds.size, bestStart = bounds.top;
     const cells = new Array(64);
+    const seconds = new Array(64).fill('.');
     const uncertain = new Array(64).fill(false);
     let worst = 0, whiteKings = 0, blackKings = 0, open = 0;
     const backgrounds = BoardVision.backgrounds(frame, bestStart);
@@ -164,6 +202,7 @@ export class BoardVision {
           match = this.classify(frame, x, y, cell, backgrounds, selection);
         }
         cells[row * 8 + col] = match.piece;
+        seconds[row * 8 + col] = match.second;
         if (!match.confident()) {
           // A check glow, hint tint or small overlay can spoil one square. Keep the rest of the
           // board; the tracker resolves the doubtful squares from the legal moves.
@@ -186,7 +225,7 @@ export class BoardVision {
       : Math.round((selection.top - bestStart) / cell) * 8 + Math.round(selection.left / cell);
     const highlight = BoardVision.highlight(frame, bestStart, cell, backgrounds, selection, cells);
     if (!open) this.lastIssue = '';
-    return new Observation(bounds.left, bestStart, width, cells, worst, selected, uncertain, highlight);
+    return new Observation(bounds.left, bestStart, width, cells, worst, selected, uncertain, highlight, seconds);
   }
 
   /**
@@ -463,11 +502,23 @@ export class BoardVision {
         if (error < errors[i]) { errors[i] = error; scales[i] = scale; }
       }
     }
-    let bestIndex = 0, best = Number.MAX_VALUE, second = Number.MAX_VALUE;
+    let bestIndex = 0, secondIndex = 1, best = Number.MAX_VALUE, second = Number.MAX_VALUE;
     for (let i = 0; i < this.templates.length; i++) {
-      if (errors[i] < best) { second = best; best = errors[i]; bestIndex = i; } else if (errors[i] < second) second = errors[i];
+      if (errors[i] < best) { second = best; secondIndex = bestIndex; best = errors[i]; bestIndex = i; }
+      else if (errors[i] < second) { second = errors[i]; secondIndex = i; }
     }
-    return new Match(this.names[bestIndex], best, second - best, scales[bestIndex], normalError);
+    let piece = this.names[bestIndex], other = this.names[secondIndex], settled = false;
+    // Two different pieces fit the colours almost equally well (a web piece drawn a little
+    // differently from its template): the one whose outline fits the drawn shape better wins.
+    if (second - best < TIE_MARGIN && piece.toLowerCase() !== other.toLowerCase()) {
+      const drawn = outline(normal, n);
+      const mine = mismatch(drawn, this.shapes.get(piece.toLowerCase())), theirs = mismatch(drawn, this.shapes.get(other.toLowerCase()));
+      if (Math.abs(mine - theirs) >= SHAPE_GAP) {
+        settled = true;
+        if (theirs < mine) [piece, other] = [other, piece];
+      }
+    }
+    return new Match(piece, best, second - best, scales[bestIndex], normalError, other, settled);
   }
 
   static localBackground(frame, left, top, cell, backgrounds, excluded) {

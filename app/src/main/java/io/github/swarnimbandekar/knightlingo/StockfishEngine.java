@@ -81,10 +81,19 @@ final class StockfishEngine implements Closeable {
      * options, as extension/src/engine.js); they share the time, so such a search runs a little longer.
      */
     Result analyze(String fen, int multipv, int movetime) throws IOException, InterruptedException {
+        return analyze(fen, multipv, movetime, null, null);
+    }
+
+    /**
+     * As above; {@code start} and {@code moves} (UCI), when given, are the moves that led to
+     * {@code fen}, so the engine knows which positions repeat (a draw).
+     */
+    Result analyze(String fen, int multipv, int movetime, String start, List<String> moves) throws IOException, InterruptedException {
         lines.clear();
         int ms = multipv > 1 ? movetime * 3 / 2 : movetime;
         command("setoption name MultiPV value " + multipv);
-        command("position fen " + fen);
+        command(start != null && moves != null && !moves.isEmpty()
+                ? "position fen " + start + " moves " + String.join(" ", moves) : "position fen " + fen);
         command("go movetime " + ms);
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(ms + 8000L);
         List<Info> infos = new ArrayList<>();

@@ -15,13 +15,15 @@ import java.util.Set;
  */
 final class LearnSession {
     /** One engine search: the raw result and the tip built from it (null if the move was unusable). */
-    record Analysis(String fen, StockfishEngine.Result result, MoveTip.Tip tip) {}
+    /** {@code seen}: how often the position had been on the board when searched with its moves, else 0. */
+    record Analysis(String fen, StockfishEngine.Result result, MoveTip.Tip tip, int seen) {}
 
     /** A move waiting for the analyses of the positions before and after it. */
     private record Job(Coach.Step step, boolean opponent, String moveLabel, boolean terminal) {}
 
     /** The finished game's reviews, kept for the Review button until the next game has graded moves. */
-    record Finished(Coach.Summary mine, Coach.Summary opponent, GameRecord game, List<Coach.Entry> graded) {
+    record Finished(Coach.Summary mine, Coach.Summary opponent, GameRecord game, List<Coach.Entry> graded, int autoPlayed) {
+        Finished(Coach.Summary mine, Coach.Summary opponent, GameRecord game, List<Coach.Entry> graded) { this(mine, opponent, game, graded, 0); }
         Finished(Coach.Summary mine, Coach.Summary opponent) { this(mine, opponent, null, List.of()); }
     }
 
@@ -43,6 +45,15 @@ final class LearnSession {
     private boolean reviewShown;
     private boolean whiteBottom = true;
     private int games;
+    /** Moves Auto-play made for the player this game: not graded, but counted in the review. */
+    private int autoPlayed;
+    /**
+     * The moves Auto-play sent this game (position key, then move): Auto may be stopped before the
+     * board confirms its last move, which is still Stockfish's and not graded.
+     */
+    private final java.util.Set<String> autoSent = new java.util.HashSet<>();
+
+    synchronized void autoSent(String fen, String move) { autoSent.add(GameRecord.key(fen) + " " + move); }
     /** Every move of this game seen on the board, with the engine's scores: the review's replay and PGN. */
     private GameRecord record = new GameRecord();
     /** The player's mistakes graded since the last call to takeMistakes, for the puzzles. */
@@ -65,14 +76,39 @@ final class LearnSession {
     }
 
     /** One engine search to run: a position, and how many lines (more than one: the opponent's options). */
-    record Request(String fen, int multipv) {}
+    record Request(String fen, int multipv, GameRecord.Line line, int seen) {
+        Request(String fen, int multipv) { this(fen, multipv, null, 0); }
+    }
+
+    /** Avoid draws: the player's turn is searched with the moves that led to it, so repetitions count. */
+    volatile boolean avoidDraws = true;
+
+    /**
+     * The player's turn has its search. With Avoid draws on, a position back on the board again is
+     * searched again with the moves that led to it, since repeating it once more may now draw.
+     */
+    private boolean turnAnalysed(String fen) {
+        Analysis analysis = analyses.get(fen);
+        if (analysis == null) return false;
+        if (!avoidDraws) return true;
+        int seen = record.occurrences(fen);
+        return seen < 2 || analysis.seen() == seen;
+    }
+
+    private Request turnRequest(String fen) {
+        GameRecord.Line line = avoidDraws ? record.line(fen) : null;
+        return new Request(fen, 1, line, line == null ? 0 : record.occurrences(fen));
+    }
+
+    /** Whether the player's turn on screen still needs its search. */
+    synchronized boolean turnNeedsSearch(String fen) { return fen != null && !turnAnalysed(fen); }
 
     /**
      * The next search: the player's own turn first, then the opponent's options while they think
      * (Hint on: {@code wantsOptions}), then the positions graded moves still need. Null when none is due.
      */
     synchronized Request next(String observedFen, boolean reliable, boolean myTurn, boolean terminal, boolean wantsCurrent, boolean wantsOptions) {
-        if (reliable && myTurn && !terminal && observedFen != null && wantsCurrent && !analyses.containsKey(observedFen)) return new Request(observedFen, 1);
+        if (reliable && myTurn && !terminal && observedFen != null && wantsCurrent && !turnAnalysed(observedFen)) return turnRequest(observedFen);
         if (wantsOptions && reliable && !myTurn && !terminal && observedFen != null) {
             Analysis analysis = analyses.get(observedFen);
             if (analysis == null || analysis.result().lines() == null) return new Request(observedFen, OpponentOptions.LINES);
@@ -101,8 +137,10 @@ final class LearnSession {
     }
 
     /** Stores an engine result and grades every queued move it completes. */
-    synchronized Analysis store(String fen, StockfishEngine.Result result) {
-        Analysis analysis = new Analysis(fen, result, MoveTip.explain(fen, result));
+    synchronized Analysis store(String fen, StockfishEngine.Result result) { return store(fen, result, 0); }
+
+    synchronized Analysis store(String fen, StockfishEngine.Result result, int seen) {
+        Analysis analysis = new Analysis(fen, result, MoveTip.explain(fen, result), seen);
         analyses.put(fen, analysis);
         record.setScore(fen, result.score());
         gradeJobs();
@@ -126,11 +164,12 @@ final class LearnSession {
         if (!newGame && ("history".equals(trackerEvent) || record.revisits(previous, fen, moves))) return; // game review
         record.observe(newGame ? null : previous, fen, moves);
         if (mated(fen)) record.setScore(fen, StockfishEngine.Score.mateIn(-1)); // the side to move is mated
-        if (newGame || autoOn) return;
-        if (moves == null) return;
+        if (newGame || moves == null) return;
         char mine = whiteBottom ? 'w' : 'b';
         for (Coach.Step move : moves) {
             boolean opponent = move.color() != mine;
+            // Auto-play's own moves are Stockfish's, not the player's: only the opponent's are graded.
+            if (!opponent && (autoOn || autoSent.contains(GameRecord.key(move.before()) + " " + move.uci()))) { autoPlayed++; if (finished(move.after())) gameOver = true; continue; }
             String number = move.before().split(" ")[5];
             boolean ended = finished(move.after());
             jobs.add(new Job(move, opponent, number + (move.color() == 'w' ? "." : "…"), ended));
@@ -160,7 +199,7 @@ final class LearnSession {
         games++;
         if (!counted && !review.isEmpty()) toCount = review.summary();
         counted = false;
-        if (!review.isEmpty()) previousGame = finishedNow(record.snapshot());
+        if (!review.isEmpty() || autoPlayed > 0 && !opponentReview.isEmpty()) previousGame = finishedNow(record.snapshot());
         record = new GameRecord();
         review = new Coach.Review();
         opponentReview = new Coach.Review();
@@ -168,6 +207,8 @@ final class LearnSession {
         verdict = null;
         pendingSan = null;
         opponentVerdict = null;
+        autoPlayed = 0;
+        autoSent.clear();
         gameOver = false;
         reviewShown = false;
     }
@@ -243,12 +284,12 @@ final class LearnSession {
     private Finished finishedNow(GameRecord game) {
         List<Coach.Entry> graded = new ArrayList<>(review.moves);
         graded.addAll(opponentReview.moves);
-        return new Finished(review.summary(), opponentReview.summary(), game, graded);
+        return new Finished(review.summary(), opponentReview.summary(), game, graded, autoPlayed);
     }
 
     /** True when {@link #reviewNow()} shows the previous game. */
     /** Whether this game has graded moves of the player's, for 📊 Review. */
-    synchronized boolean hasReview() { return !review.isEmpty(); }
+    synchronized boolean hasReview() { return !review.isEmpty() || autoPlayed > 0 && !opponentReview.isEmpty(); }
 
     synchronized boolean showsPreviousGame() { return review.isEmpty() && previousGame != null; }
 

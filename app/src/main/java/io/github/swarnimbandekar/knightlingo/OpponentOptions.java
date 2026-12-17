@@ -54,6 +54,25 @@ final class OpponentOptions {
      * The dock block for the options: one entry per move, with the player's answer under it, and a
      * board showing the picked option ({@code pick}, chosen with the numbers) as two arrows.
      */
+    /** A 'pick-option' value: the index, and the position it belongs to (null for a bare index). */
+    record Pick(int index, String fen) {}
+
+    static Pick parsePick(String value) {
+        int bar = value.indexOf('|');
+        try {
+            return bar < 0 ? new Pick(Integer.parseInt(value), null) : new Pick(Integer.parseInt(value.substring(0, bar)), value.substring(bar + 1));
+        } catch (NumberFormatException e) {
+            return new Pick(0, null);
+        }
+    }
+
+    /** Whether a card is an options card that can be redrawn for another pick. */
+    static boolean isOptionsCard(CoachCards.Card card) {
+        if (card.diagram() == null || card.controls() == null) return false;
+        for (CoachCards.Control control : card.controls()) if (control.key().equals("pick-option")) return true;
+        return false;
+    }
+
     static CoachCards.Card card(List<Option> options, String fen, boolean whiteBottom, int pick) {
         StringBuilder note = new StringBuilder();
         StringBuilder evals = new StringBuilder();
@@ -79,7 +98,8 @@ final class OpponentOptions {
         List<CoachCards.Control> controls = new ArrayList<>();
         if (options.size() > 1) {
             List<CoachCards.Option> choices = new ArrayList<>();
-            for (int i = 0; i < options.size(); i++) choices.add(new CoachCards.Option(String.valueOf(i), String.valueOf(i + 1), options.get(i) == chosen));
+            // The value names its position too, so the buttons also work on a card stepped back to (‹).
+            for (int i = 0; i < options.size(); i++) choices.add(new CoachCards.Option(i + "|" + fen, String.valueOf(i + 1), options.get(i) == chosen));
             controls.add(new CoachCards.Control("pick-option", "Show on the board", "", choices));
         }
         return new CoachCards.Card("Opponent’s options · plan your answer", null, null, title, note.toString(),

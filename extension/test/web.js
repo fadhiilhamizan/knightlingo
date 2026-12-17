@@ -9,7 +9,7 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
 import { BoardVision, frameFromPixels } from '../src/vision.js';
-import { GameTracker } from '../src/tracker.js';
+import { GameTracker, WAITING_FRAMES } from '../src/tracker.js';
 
 export const root = fileURLToPath(new URL('../../', import.meta.url));
 export const folder = `${root}extension/test/fixtures/web/`;
@@ -62,7 +62,8 @@ export function evaluate(fixture) {
   result.selected = square(observation.selectedCell);
   result.highlight = square(observation.highlight);
   const tracker = new GameTracker();
-  for (let i = 0; i < 6 && !result.tracked; i++) result.tracked = tracker.accept(observation);
+  // A board with no tinted last move (a puzzle) waits WAITING_FRAMES before it is taken as the player's turn.
+  for (let i = 0; i < WAITING_FRAMES && !result.tracked; i++) result.tracked = tracker.accept(observation);
   result.event = tracker.lastEvent;
   if (result.tracked) result.side = tracker.whiteBottom;
   return result;

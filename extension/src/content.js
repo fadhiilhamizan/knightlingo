@@ -20,7 +20,7 @@ import { claimTab } from './instance.js';
 import { BoardSource, cropAround } from './boardsource.js';
 import { reasonsFor, problemsWith, threatOf, looseSquares } from './reasons.js';
 import { createMarkers, markerDots } from './markers.js';
-import { opponentOptions, optionsCard, OPTION_LINES } from './options.js';
+import { opponentOptions, optionsCard, parsePick, OPTION_LINES } from './options.js';
 import { InfoHistory } from './history.js';
 import { findPromotionChoices } from './promotion.js';
 import { TOUR, tourCard } from './tour.js';
@@ -64,7 +64,17 @@ let folded = {};
 /** Step-by-step hints: how far the hint for the current position has been revealed. */
 let hintState = { fen: null, step: 1 };
 /** The opponent's option shown on the options card's board, for the position it was picked in. */
-let optionPick = { fen: null, index: 0 };
+/** The option shown on the board per position (Opponent's options · 1 2 3…), live or in the history. */
+const optionPicks = new Map();
+/** Moves Auto-play made for the player this game: not graded, but counted in the review. */
+let autoPlayed = 0;
+/**
+ * The moves Auto-play sent this game (position, then move): Auto may be stopped before the board
+ * confirms its last move, which is still Stockfish's and not graded.
+ */
+const autoSent = new Set();
+/** Whether this game has something to review: the player's graded moves, or the opponent's in a game Auto played. */
+const hasReview = () => review.moves.length > 0 || (autoPlayed > 0 && opponentReview.moves.length > 0);
 /** The last named opening seen this game (it keeps its name after the moves leave the list). */
 let gameOpening = null;
 let reliable = false;
@@ -144,9 +154,15 @@ const dock = createDock({
     render();
   },
   onCoords: () => { coordsOn = !coordsOn; chrome.storage.local.set({ coordsOn }).catch(() => {}); render(); },
-  onSettings: () => { settingsOpen = !settingsOpen; expanded = true; render(); },
+  onSettings: () => { settingsOpen = !settingsOpen; infoHistory.live(); expanded = true; render(); },
   onSetting: (key, value) => {
-    if (key === 'pick-option') { optionPick = { fen: observedFen, index: Number(value) || 0 }; render(); return; }
+    if (key === 'pick-option') {
+      const { index, fen } = parsePick(value);
+      optionPicks.set(fen || observedFen, index);
+      if (optionPicks.size > 40) optionPicks.delete(optionPicks.keys().next().value);
+      render();
+      return;
+    }
     settings = normalize({ ...settings, [key]: value });
     chrome.storage.local.set({ settings }).catch(() => {});
     applySettings();
@@ -237,7 +253,7 @@ function foldable(kind, card) {
 const SHORTCUTS = {
   KeyH: () => setTip(!tipOn), KeyA: () => toggleAuto(), KeyL: () => toggleLearn(), KeyR: () => toggleReview(),
   KeyC: () => { coordsOn = !coordsOn; chrome.storage.local.set({ coordsOn }).catch(() => {}); },
-  KeyG: () => { settingsOpen = !settingsOpen; expanded = true; },
+  KeyG: () => { settingsOpen = !settingsOpen; infoHistory.live(); expanded = true; },
   ArrowLeft: () => { infoHistory.back(); expanded = true; }, ArrowRight: () => { infoHistory.forward(); expanded = true; },
 };
 function onShortcut(event) {
@@ -465,11 +481,13 @@ function onNewPosition(previous, fen) {
   const moves = newGame ? null : findMoves(previous, fen);
   record.observe(newGame ? null : previous, fen, moves);
   if (new Chess(fen).isCheckmate()) record.setScore(fen, { mate: -1 }); // the side to move is mated
-  if (newGame || auto.enabled()) { finishIfReady(); return; }
-  if (!moves) return;
+  if (newGame) { finishIfReady(); return; }
+  if (!moves) { if (auto.enabled()) finishIfReady(); return; }
   const mine = tracker.whiteBottom ? 'w' : 'b';
   for (const move of moves) {
     const opponent = move.color !== mine;
+    // Auto-play's own moves are Stockfish's, not the player's: only the opponent's are graded.
+    if (!opponent && (auto.enabled() || autoSent.has(move.before.split(' ').slice(0, 4).join(' ') + ' ' + move.uci))) { autoPlayed++; if (new Chess(move.after).isGameOver()) gameOver = true; continue; }
     const [, , , , , number] = move.before.split(' ');
     const ended = new Chess(move.after).isGameOver();
     jobs.push({ ...move, opponent, moveLabel: `${number}${move.color === 'w' ? '.' : '…'}`, terminal: ended });
@@ -486,8 +504,8 @@ function onNewPosition(previous, fen) {
 function startGame() {
   countGame();
   gameCounted = false;
-  if (review.moves.length) {
-    previousGame = { mine: review.summary(), opponent: opponentReview.summary(), game: record.snapshot(), graded: gradedMoves() };
+  if (hasReview()) {
+    previousGame = { mine: { ...review.summary(), autoPlayed }, opponent: opponentReview.summary(), game: record.snapshot(), graded: gradedMoves() };
   }
   record = new GameRecord();
   reviewCard.hide();
@@ -498,6 +516,8 @@ function startGame() {
   jobs = [];
   verdict = null;
   opponentVerdict = null;
+  autoPlayed = 0;
+  autoSent.clear();
   gameOver = false;
   reviewShown = false;
 }
@@ -544,10 +564,10 @@ function gradeJobs() {
 function gradedMoves() { return [...review.moves, ...opponentReview.moves]; }
 
 function finishIfReady() {
-  if ((gameOver || auto.waitingForNextGame()) && !jobs.length && review.moves.length && !reviewShown) {
+  if ((gameOver || auto.waitingForNextGame()) && !jobs.length && hasReview() && !reviewShown) {
     reviewShown = true;
     countGame();
-    reviewCard.show(review.summary(), true, opponentReview.summary(), 'Game review', record, gradedMoves());
+    reviewCard.show({ ...review.summary(), autoPlayed }, true, opponentReview.summary(), 'Game review', record, gradedMoves());
   }
 }
 
@@ -561,9 +581,9 @@ function toggleLearn() {
 
 function toggleReview() {
   if (reviewCard.visible()) reviewCard.hide();
-  else if (!review.moves.length && previousGame) {
+  else if (!hasReview() && previousGame) {
     reviewCard.show(previousGame.mine, true, previousGame.opponent, 'Previous game', previousGame.game, previousGame.graded);
-  } else reviewCard.show(review.summary(), gameOver, opponentReview.summary(), 'Game review', record, gradedMoves());
+  } else reviewCard.show({ ...review.summary(), autoPlayed }, gameOver, opponentReview.summary(), 'Game review', record, gradedMoves());
 }
 
 /** Debug mode only: logs state changes and saves a capture when the board stays unconfirmed. */
@@ -600,7 +620,7 @@ function wantsOptions() {
  * the opponent's options while they think, then grading.
  */
 function wantedAnalysis() {
-  if (reliable && myTurn && !terminal && observedFen && (tipOn || learnOn || auto.enabled()) && !analyses.has(observedFen)) return { fen: observedFen, multipv: 1 };
+  if (reliable && myTurn && !terminal && observedFen && (tipOn || learnOn || auto.enabled()) && !turnAnalysed()) return { fen: observedFen, multipv: 1, turn: true };
   if (wantsOptions()) return { fen: observedFen, multipv: Math.min(OPTION_LINES, settings.optionLines) };
   for (const job of jobs) {
     if (!analyses.has(job.before)) return { fen: job.before, multipv: 1 };
@@ -618,10 +638,22 @@ let cancelSent = false;
  */
 function cancelStaleSearch() {
   if (!analyzing || cancelSent || analyzingFen === observedFen) return;
-  const turnNeedsSearch = reliable && myTurn && !terminal && observedFen && (tipOn || learnOn || auto.enabled()) && !analyses.has(observedFen);
+  const turnNeedsSearch = reliable && myTurn && !terminal && observedFen && (tipOn || learnOn || auto.enabled()) && !turnAnalysed();
   if (!turnNeedsSearch) return;
   cancelSent = true;
   chrome.runtime.sendMessage({ type: 'cancel', fen: analyzingFen }).catch(() => {});
+}
+
+/**
+ * The player's turn has its search. With Avoid draws on, a position back on the board again is
+ * searched again with the moves that led to it, since repeating it once more may now draw.
+ */
+function turnAnalysed() {
+  const analysis = analyses.get(observedFen);
+  if (!analysis) return false;
+  if (!settings.avoidDraws) return true;
+  const seen = record.occurrences(observedFen);
+  return seen < 2 || analysis.seen === seen;
 }
 
 /** Runs one engine search at a time; called every tick and after each result. */
@@ -632,16 +664,18 @@ function pump() {
   const wanted = wantedAnalysis();
   if (!wanted) return;
   const { fen, multipv } = wanted;
+  const line = wanted.turn && settings.avoidDraws ? record.line(fen) : null;
+  const seen = line ? record.occurrences(fen) : undefined;
   analyzing = true;
   analyzingFen = fen;
   cancelSent = false;
-  chrome.runtime.sendMessage({ type: 'analyze', fen, multipv, movetime: settings.engineMs }).then((result) => {
+  chrome.runtime.sendMessage({ type: 'analyze', fen, multipv, movetime: settings.engineMs, line }).then((result) => {
     if (!result || result.error) throw new Error(result ? result.error : 'No engine response');
     // Stopped early for a more urgent search: too shallow to keep; it is searched again when due.
     if (result.stopped) { console.info(TAG, 'ENGINE_STOPPED', fen); return; }
     const tip = explain(fen, result);
     if (tip) tip.reasons = reasonsFor(fen, result.move, result);
-    analyses.set(fen, { result, tip });
+    analyses.set(fen, { result, tip, seen });
     record.setScore(fen, result.score);
     if (analyses.size > 80) analyses.delete(analyses.keys().next().value);
     lastError = null;
@@ -735,6 +769,7 @@ function runAuto() {
     if (!alive() || !auto.pending(action)) return;
     tap(canvas, action.toX, action.toY);
     auto.complete(action, true, performance.now());
+    autoSent.add(action.fen.split(' ').slice(0, 4).join(' ') + ' ' + action.move);
     if (action.move.length === 5) {
       promotionFen = action.fen;
       promotion = { fen: action.fen, piece: action.move[4], x: action.toX, y: action.toY, canvas, at: performance.now(), done: false };
@@ -754,6 +789,7 @@ function toggleAuto() {
     auto.start(performance.now());
     promotionFen = null;
     promotion = null;
+    verdict = null; // the player's last graded move: Auto plays the next ones
     console.info(TAG, 'AUTO_STARTED');
     pump();
     runAuto();
@@ -782,7 +818,7 @@ function render() {
   infoHistory.record(live.keys || [], live.card, 'move ' + (observedFen ? observedFen.split(' ')[5] : '?'));
   // Stepping back shows an earlier card in place of the live one; the status line stays live.
   const nav = infoHistory.nav();
-  const shown = infoHistory.viewing ? infoHistory.viewing.card : live.card;
+  const shown = infoHistory.viewing ? withPicks(infoHistory.viewing.card) : live.card;
   const card = tourStep >= 0 ? tourCard(tourStep)
     : practice ? puzzleCard(practice.list[practice.index], { ...practice, total: practice.list.length })
     : settingsOpen ? settingsCard(settings, puzzles.length)
@@ -833,7 +869,7 @@ function viewFor(now, analysis, ready) {
   }
   if (gameOver || terminal) {
     return { label: 'Game over', tone: 'green',
-      card: review.moves.length ? note('Tap 📊 Review to see how you did.') : null };
+      card: hasReview() ? note('Tap 📊 Review to see how you did.') : null };
   }
 
   // Every button that is on adds its own block, so one never hides another's. Blocks with a key
@@ -842,7 +878,7 @@ function viewFor(now, analysis, ready) {
   let optionsBlock = null;
   if (tipOn && !myTurn && settings.optionLines) {
     const options = optionsFor(observedFen);
-    const pick = optionPick.fen === observedFen ? optionPick.index : 0;
+    const pick = optionPicks.get(observedFen) || 0;
     optionsBlock = options && options.length ? { key: 'options ' + observedFen, card: foldable('options', optionsCard(options, observedFen, tracker.whiteBottom, pick)) }
       : { card: note(options ? 'No sensible move found for them.' : 'Looking at what they can play…') };
   }
@@ -872,6 +908,22 @@ function viewFor(now, analysis, ready) {
   if (tipOn) return view(side + 'Opponent’s turn', 'green');
   if (!auto.enabled() && auto.note) return view(side + coachStatus, 'subtle', note(auto.note));
   return view(side + coachStatus, 'subtle', myTurn ? note('Tap ♞ Hint for the best move, or 🎓 Learn to practise guessing it.') : null);
+}
+
+/**
+ * A stored history card with its options block redrawn for the option now picked: the entry keeps
+ * the card as it was shown, and a pick made while reading it changes only the arrows.
+ */
+function withPicks(card) {
+  if (!card) return card;
+  const redraw = (block) => {
+    if (!block || !block.optionsOf || block.fold?.folded) return block;
+    const { fen, whiteBottom } = block.optionsOf;
+    const options = optionsFor(fen);
+    return options && options.length ? foldable('options', optionsCard(options, fen, whiteBottom, optionPicks.get(fen) || 0)) : block;
+  };
+  const main = redraw(card);
+  return main === card && !card.extras ? card : { ...main, extras: card.extras && card.extras.map(redraw) };
 }
 
 /** The opponent's options in a position they are to move in, once its MultiPV search is in. */

@@ -10,6 +10,8 @@ export const SETTINGS = {
     choices: [[500, '0.5 s'], [1000, '1 s'], [2000, '2 s'], [3000, '3 s']], fallback: 1000 },
   optionLines: { label: 'Their options', help: 'How many of the opponent’s moves Hint lists while they think.',
     choices: [[0, 'Off'], [3, '3'], [5, '5']], fallback: 5 },
+  avoidDraws: { label: 'Avoid draws', help: 'Stockfish sees the moves played, so when you are ahead it never repeats a position into a draw.',
+    choices: [[true, 'On'], [false, 'Off']], fallback: true },
   threats: { label: 'Threats', help: 'Say what the opponent threatens on your turn.',
     choices: [[true, 'On'], [false, 'Off']], fallback: true },
   unprotected: { label: 'Loose pieces', help: 'Mark pieces on the board that are attacked and not protected.',

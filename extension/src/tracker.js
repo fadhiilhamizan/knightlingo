@@ -5,6 +5,8 @@ import { Chess } from 'chess.js';
 const RESYNC_AFTER = 4;
 /** A cold start reads a whole position off the board, so it waits for one more identical frame. */
 const COLD_START_FRAMES = 3;
+/** Stable frames (several seconds) after which an untinted board is taken to wait for the player. */
+export const WAITING_FRAMES = 12;
 /**
  * A new game is confirmed only after its first board has held still about two seconds: a PvP match
  * first draws the board White-side-down and only then turns it to the player's colour.
@@ -58,10 +60,21 @@ export class GameTracker {
     if (this.board) {
       if (observation.matches(placement(this.board.fen()), this.whiteBottom)) { this.desync = 0; this.lastEvent = 'same'; return true; }
       const matched = findSuccessor(this.board, observation, this.whiteBottom);
+      if (matched && heldOn(this.board, matched, observation, this.whiteBottom)) {
+        // The moved piece is still drawn enlarged where it would land: it is held there, not yet
+        // played (Duolingo shows it so after a tap it did not take). Keep the position as it was.
+        this.desync = 0; this.lastEvent = 'held'; return true;
+      }
       if (matched) { this.board = new Chess(matched); this.desync = 0; this.lastEvent = 'successor'; return true; }
     }
     // Starting or rebuilding a game needs every square; a partial read only follows legal moves.
-    if (!observation.certain()) { this.lastEvent = 'uncertain-no-start'; return false; }
+    // Connecting mid-game (a puzzle, a reloaded tab) has no moves to follow: once the board has
+    // held still, doubtful squares are filled in from vision's two best guesses and the kings.
+    if (!observation.certain()) {
+      const resolved = !this.board && this.stableCount >= COLD_START_FRAMES ? resolveUncertain(observation) : null;
+      if (!resolved) { this.lastEvent = 'uncertain-no-start'; return false; }
+      observation = resolved;
+    }
     // A new game may begin with either the initial board or the opponent's first white move.
     if (this.stableCount < NEW_GAME_FRAMES && isOpening(observation)) { this.lastEvent = 'new-game-settling'; return false; }
     for (const direction of [true, false]) {
@@ -82,7 +95,12 @@ export class GameTracker {
     const cold = !this.board;
     if (cold ? this.stableCount >= COLD_START_FRAMES : ++this.desync >= RESYNC_AFTER) {
       const whiteBottom = !cold || this.sideSource ? this.whiteBottom : orientation(observation);
-      const rebuilt = whiteBottom === null ? null : rebuild(observation, whiteBottom, !cold);
+      let rebuilt = whiteBottom === null ? null : rebuild(observation, whiteBottom, !cold);
+      // A puzzle opens with no tinted move, and the board then waits for the player: a position
+      // that holds still that long without one is the player's (bottom side's) turn.
+      if (!rebuilt && cold && whiteBottom !== null && this.stableCount >= WAITING_FRAMES && observation.highlight < 0) {
+        rebuilt = rebuild(observation, whiteBottom, true);
+      }
       if (rebuilt) {
         if (cold && !this.sideSource) { this.sideSource = 'guess'; this.against = 0; }
         this.board = rebuilt; this.whiteBottom = whiteBottom; this.desync = 0;
@@ -198,6 +216,46 @@ function orientation(observation) {
  * one side; a resync of a known game falls back to the player's turn, as a wrong guess there only
  * costs an ignored tap until the opponent's next move is followed.
  */
+/**
+ * The frame with its doubtful squares (at most three) filled in: each square takes vision's best
+ * guess, its runner-up, a king that is missing from the board, or nothing. Only fillings with one
+ * king a side and no pawn on an edge rank count; the one closest to vision's best guesses wins,
+ * and a tie between different boards gives null.
+ */
+export function resolveUncertain(observation) {
+  const open = [];
+  observation.uncertain.forEach((doubtful, i) => { if (doubtful) open.push(i); });
+  if (!open.length || open.length > 3) return null;
+  const sure = observation.cells.map((cell, i) => (observation.uncertain[i] ? '.' : cell));
+  const missingWhite = !sure.includes('K'), missingBlack = !sure.includes('k');
+  const options = open.map((i) => {
+    const list = [[observation.cells[i], 0], [observation.seconds ? observation.seconds[i] : '.', 1]];
+    if (missingWhite) list.push(['K', 1]);
+    if (missingBlack) list.push(['k', 1]);
+    list.push(['.', 2]);
+    const cost = new Map();
+    for (const [piece, rank] of list) if (!cost.has(piece) || cost.get(piece) > rank) cost.set(piece, rank);
+    return [...cost];
+  });
+  let best = null, bestCost = Infinity, tie = false;
+  const cells = sure.slice();
+  const visit = (k, cost) => {
+    if (cost > bestCost) return;
+    if (k === open.length) {
+      const kings = cells.filter((c) => c === 'K').length, blackKings = cells.filter((c) => c === 'k').length;
+      if (kings !== 1 || blackKings !== 1) return;
+      for (let col = 0; col < 8; col++) if ('Pp'.includes(cells[col]) || 'Pp'.includes(cells[56 + col])) return;
+      if (cost < bestCost) { best = cells.slice(); bestCost = cost; tie = false; }
+      else if (best.join('') !== cells.join('')) tie = true;
+      return;
+    }
+    for (const [piece, rank] of options[k]) { cells[open[k]] = piece; visit(k + 1, cost + rank); }
+    cells[open[k]] = '.';
+  };
+  visit(0, 0);
+  return best && !tie ? observation.resolvedWith(best) : null;
+}
+
 function rebuild(observation, whiteBottom, preferMine) {
   const observed = observation.placement(whiteBottom);
   // Castling stays possible while king and rook stand on their home squares, whatever is between.
@@ -238,6 +296,15 @@ function passant(observation, whiteBottom, moved) {
 
 const isPiece = (piece) => piece !== '.';
 const pieceCount = (cells) => cells.filter(isPiece).length;
+/** Whether the observation's enlarged piece stands on a square the move to {@code matched} would fill. */
+function heldOn(current, matched, observation, whiteBottom) {
+  const selected = observation.selectedCell;
+  if (selected < 0) return false;
+  const index = whiteBottom ? selected : 63 - selected;
+  const before = placementCells(current), after = placementCells(new Chess(matched));
+  return after[index] !== '.' && before[index] !== after[index];
+}
+
 function placementCells(board) {
   return placement(board.fen()).replace(/\d/g, (d) => '.'.repeat(+d)).replace(/\//g, '').split('');
 }

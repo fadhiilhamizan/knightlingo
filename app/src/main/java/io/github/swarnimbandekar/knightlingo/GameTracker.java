@@ -21,6 +21,8 @@ final class GameTracker {
     private static final int RESYNC_AFTER = 4;
     /** A cold start reads a whole position off the board, so it waits for one more identical frame. */
     private static final int COLD_START_FRAMES = 3;
+    /** Stable frames (several seconds) after which an untinted board is taken to wait for the player. */
+    static final int WAITING_FRAMES = 12;
     /**
      * A new game is confirmed only after its first board has held still about two seconds: a PvP match
      * first draws the board White-side-down and only then turns it to the player's colour.
@@ -79,6 +81,11 @@ final class GameTracker {
         if (board != null) {
             if (observation.matches(placement(board), whiteBottom)) { desync = 0; lastEvent = "same"; return true; }
             String matched = findSuccessor(board, observation, whiteBottom);
+            if (matched != null && heldOn(board, matched, observation, whiteBottom)) {
+                // The moved piece is still drawn enlarged where it would land: it is held there, not
+                // yet played (a tap that did not take). Keep the position as it was.
+                desync = 0; lastEvent = "held"; return true;
+            }
             if (matched != null) { board.loadFromFen(matched); desync = 0; lastEvent = "successor"; remember(); return true; }
             if (earlier != null) {
                 // A position from earlier in this game (the game review): go back to it as it was.
@@ -87,7 +94,13 @@ final class GameTracker {
             }
         }
         // Starting or rebuilding a game needs every square; a partial read only follows legal moves.
-        if (!observation.certain()) { lastEvent = "uncertain-no-start"; return false; }
+        // Connecting mid-game (a puzzle, a fresh connection) has no moves to follow: once the board
+        // has held still, doubtful squares are filled in from vision's two best guesses and the kings.
+        if (!observation.certain()) {
+            BoardVision.Observation resolved = board == null && stableCount >= COLD_START_FRAMES ? resolveUncertain(observation) : null;
+            if (resolved == null) { lastEvent = "uncertain-no-start"; return false; }
+            observation = resolved;
+        }
         // A new game may begin with either the initial board or the opponent's first white move.
         if (stableCount < NEW_GAME_FRAMES && isOpening(observation)) { lastEvent = "new-game-settling"; return false; }
         for (boolean direction : new boolean[]{true, false}) {
@@ -109,6 +122,12 @@ final class GameTracker {
         if (cold ? stableCount >= COLD_START_FRAMES : ++desync >= RESYNC_AFTER) {
             Boolean side = !cold || sideSource != null ? Boolean.valueOf(whiteBottom) : orientation(observation);
             Board rebuilt = side == null ? null : rebuild(observation, side, !cold);
+            // A puzzle opens with no tinted move, and the board then waits for the player: a position
+            // that holds still that long without one is the player's (bottom side's) turn.
+            if (rebuilt == null && cold && side != null && stableCount >= WAITING_FRAMES
+                    && observation.highlight() < 0) {
+                rebuilt = rebuild(observation, side, true);
+            }
             if (rebuilt != null) {
                 if (cold && sideSource == null) { sideSource = "guess"; against = 0; }
                 board = rebuilt; whiteBottom = side; desync = 0;
@@ -283,6 +302,59 @@ final class GameTracker {
      * one side; a resync of a known game falls back to the player's turn, as a wrong guess there only
      * costs an ignored tap until the opponent's next move is followed.
      */
+    /**
+     * The frame with its doubtful squares (at most three) filled in: each square takes vision's best
+     * guess, its runner-up, a king that is missing from the board, or nothing. Only fillings with one
+     * king a side and no pawn on an edge rank count; the one closest to vision's best guesses wins,
+     * and a tie between different boards gives null. Same as resolveUncertain in tracker.js.
+     */
+    static BoardVision.Observation resolveUncertain(BoardVision.Observation observation) {
+        int[] open = new int[Long.bitCount(observation.uncertain())];
+        if (open.length == 0 || open.length > 3) return null;
+        char[] cells = observation.cells().clone();
+        for (int i = 0, k = 0; i < 64; i++) if ((observation.uncertain() >> i & 1) != 0) { open[k++] = i; cells[i] = '.'; }
+        boolean missingWhite = true, missingBlack = true;
+        for (char c : cells) { if (c == 'K') missingWhite = false; if (c == 'k') missingBlack = false; }
+        List<List<int[]>> options = new ArrayList<>(); // {piece, rank}
+        for (int cell : open) {
+            java.util.LinkedHashMap<Character, Integer> cost = new java.util.LinkedHashMap<>();
+            java.util.function.BiConsumer<Character, Integer> offer = (piece, rank) -> cost.merge(piece, rank, Math::min);
+            offer.accept(observation.cells()[cell], 0);
+            offer.accept(observation.second(cell), 1);
+            if (missingWhite) offer.accept('K', 1);
+            if (missingBlack) offer.accept('k', 1);
+            offer.accept('.', 2);
+            List<int[]> list = new ArrayList<>();
+            cost.forEach((piece, rank) -> list.add(new int[]{piece, rank}));
+            options.add(list);
+        }
+        Resolution best = new Resolution();
+        fill(cells, open, options, 0, 0, best);
+        return best.cells != null && !best.tie ? observation.resolvedWith(best.cells) : null;
+    }
+
+    private static final class Resolution { char[] cells; int cost = Integer.MAX_VALUE; boolean tie; }
+
+    private static void fill(char[] cells, int[] open, List<List<int[]>> options, int k, int cost, Resolution best) {
+        if (cost > best.cost) return;
+        if (k == open.length) {
+            int white = 0, black = 0;
+            for (char c : cells) { if (c == 'K') white++; if (c == 'k') black++; }
+            if (white != 1 || black != 1) return;
+            for (int col = 0; col < 8; col++) {
+                if (cells[col] == 'P' || cells[col] == 'p' || cells[56 + col] == 'P' || cells[56 + col] == 'p') return;
+            }
+            if (cost < best.cost) { best.cells = cells.clone(); best.cost = cost; best.tie = false; }
+            else if (!java.util.Arrays.equals(best.cells, cells)) best.tie = true;
+            return;
+        }
+        for (int[] option : options.get(k)) {
+            cells[open[k]] = (char) option[0];
+            fill(cells, open, options, k + 1, cost + option[1], best);
+        }
+        cells[open[k]] = '.';
+    }
+
     private static Board rebuild(BoardVision.Observation observation, boolean whiteBottom, boolean preferMine) {
         String observed = observation.placement(whiteBottom);
         // Castling stays possible while king and rook stand on their home squares, whatever is between.
@@ -372,4 +444,22 @@ final class GameTracker {
     boolean myTurn() { return board != null && board.getSideToMove() == (whiteBottom ? Side.WHITE : Side.BLACK); }
     String sideName() { return whiteBottom ? "White" : "Black"; }
     private static String placement(Board position) { return position.getFen().split(" ")[0]; }
+
+    /** Whether the observation's enlarged piece stands on a square the move to {@code matched} would fill. */
+    private static boolean heldOn(Board current, String matched, BoardVision.Observation observation, boolean whiteBottom) {
+        int selected = observation.selectedCell();
+        if (selected < 0) return false;
+        int index = whiteBottom ? selected : 63 - selected;
+        char[] before = expand(placement(current)), after = expand(matched.split(" ")[0]);
+        return after[index] != '.' && before[index] != after[index];
+    }
+
+    private static char[] expand(String placement) {
+        StringBuilder cells = new StringBuilder();
+        for (char c : placement.toCharArray()) {
+            if (c == '/') continue;
+            if (Character.isDigit(c)) cells.append(".".repeat(c - '0')); else cells.append(c);
+        }
+        return cells.toString().toCharArray();
+    }
 }

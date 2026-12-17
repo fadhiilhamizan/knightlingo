@@ -22,9 +22,29 @@ final class GameRecord {
     /** Engine scores by position (first four FEN fields), from White's side. */
     private final Map<String, StockfishEngine.Score> scores = new HashMap<>();
 
-    private static String key(String fen) {
-        String[] parts = fen.split(" ");
-        return String.join(" ", java.util.Arrays.copyOf(parts, Math.min(4, parts.length)));
+    static String key(String fen) {
+        String[] parts = java.util.Arrays.copyOf(fen.split(" "), 4);
+        // chesslib names the en passant square after every double step; chess.js (and the rules on
+        // repetition) only when a pawn can take there.
+        if (parts[3] != null && !parts[3].equals("-") && !passantPossible(parts[0], parts[1], parts[3])) parts[3] = "-";
+        StringBuilder key = new StringBuilder();
+        for (String part : parts) { if (part == null) break; if (key.length() > 0) key.append(' '); key.append(part); }
+        return key.toString();
+    }
+
+    /** Whether a pawn of the side to move stands beside the en passant square's double-stepped pawn. */
+    private static boolean passantPossible(String placement, String side, String square) {
+        if (square.length() != 2) return true;
+        String[] ranks = placement.split("/");
+        boolean white = "w".equals(side);
+        int file = square.charAt(0) - 'a', row = white ? 3 : 4; // rank 5 or 4, from the top
+        if (ranks.length != 8 || file < 0 || file > 7) return true;
+        StringBuilder expanded = new StringBuilder();
+        for (char c : ranks[row].toCharArray()) {
+            if (Character.isDigit(c)) expanded.append(".".repeat(c - '0')); else expanded.append(c);
+        }
+        char pawn = white ? 'P' : 'p';
+        return (file > 0 && expanded.charAt(file - 1) == pawn) || (file < 7 && expanded.length() > file + 1 && expanded.charAt(file + 1) == pawn);
     }
 
     private String last() { return start == null ? null : moves.isEmpty() ? start : moves.get(moves.size() - 1).after(); }
@@ -59,6 +79,28 @@ final class GameRecord {
     void setScore(String fen, StockfishEngine.Score score) {
         if (score == null) return;
         scores.put(key(fen), fen.split(" ")[1].equals("w") ? score : Coach.negate(score));
+    }
+
+    /** The moves that led to a position, for the engine to see repetitions. */
+    record Line(String start, List<String> moves) {}
+
+    /** The moves to {@code fen} (its latest time on the board); null when the record has none before it. */
+    Line line(String fen) {
+        List<String> positions = positions();
+        for (int i = positions.size() - 1; i >= 1; i--) {
+            if (!key(positions.get(i)).equals(key(fen))) continue;
+            List<String> ucis = new ArrayList<>();
+            for (Coach.Step move : moves.subList(0, i)) ucis.add(move.uci());
+            return new Line(start, ucis);
+        }
+        return null;
+    }
+
+    /** How many times {@code fen} has been on the board in this record. */
+    int occurrences(String fen) {
+        int count = 0;
+        for (String position : positions()) if (key(position).equals(key(fen))) count++;
+        return count;
     }
 
     /** Every position from the start: [start, after move 1, …]. */

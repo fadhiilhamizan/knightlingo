@@ -52,6 +52,14 @@ export function opponentOptions(fen, lines) {
  * The dock block for the options: one entry per move, with the player's answer under it, and a
  * board showing the picked option ({@code pick}, chosen with the numbers) as two arrows.
  */
+/** Reads a 'pick-option' value: [index, fen], or a bare index (meaning the live position). */
+export function parsePick(value) {
+  let parsed = value;
+  try { parsed = JSON.parse(value); } catch { /* a bare number */ }
+  if (Array.isArray(parsed)) return { index: Number(parsed[0]) || 0, fen: typeof parsed[1] === 'string' ? parsed[1] : null };
+  return { index: Number(parsed) || 0, fen: null };
+}
+
 export function optionsCard(options, fen = null, whiteBottom = true, pick = 0) {
   const note = options.map((option, i) => {
     const theirs = `${i + 1}. ${option.words}${i === 0 ? ' (their best)' : ''}`;
@@ -72,7 +80,9 @@ export function optionsCard(options, fen = null, whiteBottom = true, pick = 0) {
     card.legend = [['Their move', ARROW_COLORS.played], ['Your answer', ARROW_COLORS.better]];
     if (options.length > 1) {
       card.controls = [{ key: 'pick-option', label: 'Show on the board', help: '',
-        choices: options.map((_, i) => ({ value: JSON.stringify(i), label: String(i + 1), on: options[i] === chosen })) }];
+        // The value names its position too, so the buttons also work on a card stepped back to (‹).
+        choices: options.map((_, i) => ({ value: JSON.stringify([i, fen]), label: String(i + 1), on: options[i] === chosen })) }];
+      card.optionsOf = { fen, whiteBottom };
     }
   }
   return card;

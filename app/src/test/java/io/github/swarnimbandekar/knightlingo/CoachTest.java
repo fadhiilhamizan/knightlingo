@@ -441,6 +441,56 @@ public class CoachTest {
         assertEquals("midgame-turn-unclear", tracker.lastEvent);
     }
 
+    @Test public void anUntintedBoardThatWaitsLongIsThePlayersTurn() {
+        // A daily puzzle: no tinted last move, and the board waits for the player at the bottom.
+        Board board = new Board();
+        for (String san : new String[]{"e4", "e5", "Nf3", "Nc6"}) board.doMove(san);
+        GameTracker tracker = new GameTracker();
+        BoardVision.Observation seen = observation(board.getFen(), true);
+        boolean started = false;
+        for (int i = 0; i < GameTracker.WAITING_FRAMES && !started; i++) started = tracker.accept(seen);
+        assertTrue(started);
+        assertEquals("w", tracker.fen().split(" ")[1]);
+    }
+
+    @Test public void aMidGameBoardWithADoubtfulSquareStartsFromTheBestLegalFilling() {
+        // The king in check glows and reads as a doubtful pawn: the missing king fills the square.
+        Board board = new Board();
+        board.loadFromFen("rnbqkbnr/ppp2ppp/8/3pp2Q/4P3/8/PPPP1PPP/RNB1KBNR b KQkq - 1 3");
+        BoardVision.Observation plain = observation(board.getFen(), true);
+        char[] cells = plain.cells().clone();
+        cells[4] = 'p';
+        char[] seconds = new char[64];
+        java.util.Arrays.fill(seconds, '.');
+        seconds[4] = 'n';
+        BoardVision.Observation seen = new BoardVision.Observation(0, 100, 800, cells, 0, -1, 1L << 4, -1, seconds);
+        GameTracker tracker = new GameTracker();
+        boolean started = false;
+        for (int i = 0; i < GameTracker.WAITING_FRAMES && !started; i++) started = tracker.accept(seen);
+        assertTrue(tracker.lastEvent, started);
+        assertEquals(board.getFen().split(" ")[0], tracker.fen().split(" ")[0]);
+    }
+
+    @Test public void aMovedPieceStillHeldOverItsSquareIsNotTakenAsPlayed() {
+        Board board = new Board();
+        board.loadFromFen("rnbqkbnr/ppp2ppp/8/8/3p4/2N2N2/PPP2PPP/R1BQKB1R w KQkq - 0 6");
+        GameTracker tracker = new GameTracker();
+        BoardVision.Observation start = observation(board.getFen(), true, "d4");
+        for (int i = 0; i < 8 && tracker.fen() == null; i++) tracker.accept(start);
+        String before = tracker.fen();
+        assertNotNull(before);
+        board.doMove(new com.github.bhlangonijr.chesslib.move.Move(com.github.bhlangonijr.chesslib.Square.D1, com.github.bhlangonijr.chesslib.Square.D4));
+        BoardVision.Observation plain = observation(board.getFen(), true);
+        BoardVision.Observation held = new BoardVision.Observation(0, 100, 800, plain.cells(), 0, 4 * 8 + 3);
+        tracker.accept(held);
+        tracker.accept(held);
+        assertEquals("held", tracker.lastEvent);
+        assertEquals(before, tracker.fen());
+        tracker.accept(plain);
+        tracker.accept(plain);
+        assertEquals(board.getFen().split(" ")[0], tracker.fen().split(" ")[0]);
+    }
+
     @Test public void freshConnectionTakesTheEnPassantSquareFromATintedDoublePawnStep() {
         Board board = new Board();
         board.loadFromFen("4k3/8/8/8/5p2/8/4P3/4K3 w - - 0 1");

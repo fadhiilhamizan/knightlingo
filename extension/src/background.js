@@ -21,7 +21,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   }
   if (message.type !== 'analyze' || message.target) return false;
   ensureEngineHost()
-    .then(() => chrome.runtime.sendMessage({ target: 'offscreen', type: 'analyze', fen: message.fen, multipv: message.multipv, movetime: message.movetime }))
+    .then(() => chrome.runtime.sendMessage({ target: 'offscreen', type: 'analyze', fen: message.fen, multipv: message.multipv, movetime: message.movetime, line: message.line }))
     .then((result) => respond(result || { error: 'No engine response' }))
     .catch((error) => respond({ error: String(error && error.message || error) }));
   return true;

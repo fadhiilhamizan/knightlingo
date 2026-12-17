@@ -30,6 +30,17 @@ public class OpponentOptionsTest {
         assertEquals(1, StockfishEngine.parseInfo("info depth 5 score mate -2 pv a1a2").rank());
     }
 
+    @Test public void anOptionButtonNamesItsPositionSoItWorksInTheHistory() {
+        String afterE4 = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
+        List<OpponentOptions.Option> options = OpponentOptions.of(afterE4, List.of(line("e7e5 g1f3", -20), line("c7c5 g1f3", -30)));
+        CoachCards.Card card = OpponentOptions.card(options, afterE4, true, 1);
+        assertTrue(OpponentOptions.isOptionsCard(card));
+        CoachCards.Option second = card.controls().get(0).choices().get(1);
+        assertTrue(second.on());
+        assertEquals(new OpponentOptions.Pick(1, afterE4), OpponentOptions.parsePick(second.value()));
+        assertEquals(new OpponentOptions.Pick(2, null), OpponentOptions.parsePick("2"));
+    }
+
     @Test public void listsTheirSensibleMovesWithYourAnswer() {
         String afterE4 = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";
         List<OpponentOptions.Option> options = OpponentOptions.of(afterE4, List.of(

@@ -109,10 +109,13 @@ export class AutoPlay {
     const from = this.point(0), to = this.point(2);
     const cell = position.size / 8;
     const source = Math.trunc((from.y - position.top) / cell) * 8 + Math.trunc((from.x - position.left) / cell);
+    const target = Math.trunc((to.y - position.top) / cell) * 8 + Math.trunc((to.x - position.left) / cell);
     this.pendingAction = {
       id: ++this.id, fen: position.fen, move: this.move,
       fromX: from.x, fromY: from.y, toX: to.x, toY: to.y,
-      sourceSelected: position.selectedCell === source, attempt: ++this.attempts,
+      // Picked up already, or held over its square after a tap that did not land: only the
+      // destination is tapped again.
+      sourceSelected: position.selectedCell === source || position.selectedCell === target, attempt: ++this.attempts,
     };
     this.stage = MOVING;
     this.phaseAt = now;

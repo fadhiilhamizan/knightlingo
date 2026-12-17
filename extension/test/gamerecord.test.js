@@ -53,3 +53,13 @@ test('scores are kept from White’s side and drawn as a graph', () => {
   assert.ok(evals[0] > 0 && evals[1] > 0 && evals[2] === 1);
   assert.equal(evalPath([0, null, 1], 100, 40), 'M0.0 20.0 M100.0 0.0');
 });
+
+test('gives the engine the moves to a repeated position, for Avoid draws', () => {
+  const record = new GameRecord();
+  const board = play(record, ['e4', 'e5', 'Nf3', 'Nf6', 'Ng1', 'Ng8', 'Nf3', 'Nf6', 'Ng1', 'Ng8']);
+  assert.equal(record.occurrences(board.fen()), 3);
+  const line = record.line(board.fen());
+  assert.equal(line.start, new Chess().fen());
+  assert.deepEqual(line.moves, ['e2e4', 'e7e5', 'g1f3', 'g8f6', 'f3g1', 'f6g8', 'g1f3', 'g8f6', 'f3g1', 'f6g8']);
+  assert.equal(new GameRecord().line(board.fen()), null);
+});

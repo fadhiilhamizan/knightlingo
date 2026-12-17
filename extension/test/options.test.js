@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseInfo, collectLines } from '../src/engine.js';
-import { opponentOptions, optionsCard } from '../src/options.js';
+import { opponentOptions, optionsCard, parsePick } from '../src/options.js';
 
 test('MultiPV info lines become the best few lines, each rank at full depth', () => {
   const infos = [
@@ -52,4 +52,19 @@ test('a move that ends the game has no answer', () => {
   assert.equal(options[0].reply, null);
   assert.match(optionsCard(options).note, /ends the game/);
   assert.ok(fen);
+});
+
+test('an option button names its position, so it works on a card from the history', () => {
+  const fen = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1';
+  const lines = [
+    { move: 'e7e5', variation: 'e7e5 g1f3', score: { cp: -20 } },
+    { move: 'c7c5', variation: 'c7c5 g1f3', score: { cp: -30 } },
+  ];
+  const options = opponentOptions(fen, lines);
+  const card = optionsCard(options, fen, true, 1);
+  const second = card.controls[0].choices[1];
+  assert.ok(second.on);
+  assert.deepEqual(parsePick(second.value), { index: 1, fen });
+  assert.deepEqual(card.optionsOf, { fen, whiteBottom: true });
+  assert.deepEqual(parsePick('2'), { index: 2, fen: null });
 });

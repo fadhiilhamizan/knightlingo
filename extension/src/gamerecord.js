@@ -36,6 +36,21 @@ export class GameRecord {
     this.scores.set(key(fen), fen.split(' ')[1] === 'w' ? score : negate(score));
   }
 
+  /**
+   * The moves that led to {@code fen} (its latest time on the board), for the engine to see
+   * repetitions: {start, moves: [uci]}; null when the record has no moves before it.
+   */
+  line(fen) {
+    const positions = this.positions();
+    for (let i = positions.length - 1; i >= 1; i--) {
+      if (key(positions[i]) === key(fen)) return { start: this.start, moves: this.moves.slice(0, i).map((move) => move.uci) };
+    }
+    return null;
+  }
+
+  /** How many times {@code fen} has been on the board in this record. */
+  occurrences(fen) { return this.positions().filter((seen) => key(seen) === key(fen)).length; }
+
   /** Every position from the start: [start, after move 1, …]. */
   positions() { return this.start ? [this.start, ...this.moves.map((move) => move.after)] : []; }
 

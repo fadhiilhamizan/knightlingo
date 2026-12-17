@@ -43,6 +43,14 @@ public final class MainActivity extends Activity {
     private Pending pending = Pending.NONE;
     private boolean preparing, prepareTouch, resumed, captureRequested;
     private long connectWaitAt;
+    /** When the touch service was first seen allowed but not running; 0 while it runs or is off. */
+    private long touchIdleSince;
+    /** Setup sent the player to restart the touch service once already; a second stall stops setup. */
+    private boolean touchRestartAsked;
+    /** Allowed in Accessibility but not running this long: Android (or MIUI) has stopped it. */
+    private static final long TOUCH_STALLED_MS = 6000;
+    private static final String TOUCH_RESTART = "Knightlingo Auto-play is on but Android stopped it. In Accessibility → "
+            + "Installed apps → Knightlingo Auto-play, turn it off, then on again. On Xiaomi, also allow Autostart for Knightlingo.";
     private String hint = "Already granted permissions will be skipped automatically.";
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
@@ -230,8 +238,10 @@ public final class MainActivity extends Activity {
 
     /** Android opens only the Accessibility list, never one service in it: say where to look. */
     private void openAccessibilitySettings() {
-        openSettings(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
-                "Installed apps (or Downloaded apps) → Knightlingo Auto-play → turn it on.");
+        boolean stalled = ChessTouchService.enabled(this) && ChessTouchService.current() == null;
+        openSettings(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), stalled
+                ? "Installed apps (or Downloaded apps) → Knightlingo Auto-play → turn it off, then on again."
+                : "Installed apps (or Downloaded apps) → Knightlingo Auto-play → turn it on.");
     }
 
     private void openNotificationSettings() {
@@ -257,6 +267,7 @@ public final class MainActivity extends Activity {
         preparing = true;
         prepareTouch = requireTouch;
         connectWaitAt = 0;
+        touchRestartAsked = false;
         pending = Pending.NONE;
         advanceSetup();
         refreshStatus();
@@ -282,9 +293,16 @@ public final class MainActivity extends Activity {
         if (prepareTouch && ChessTouchService.current() == null) {
             if (connectWaitAt == 0) connectWaitAt = SystemClock.elapsedRealtime();
             hint = "Touch permission is granted. Waiting for the service to connect…";
-            if (SystemClock.elapsedRealtime() - connectWaitAt > 10000) {
-                preparing = false;
-                hint = "The touch service is taking too long to connect. Try the Connect button again shortly.";
+            if (SystemClock.elapsedRealtime() - connectWaitAt > TOUCH_STALLED_MS) {
+                // Still listed as allowed, but not running: only turning it off and on starts it again.
+                connectWaitAt = 0;
+                hint = TOUCH_RESTART;
+                if (touchRestartAsked) { preparing = false; refreshStatus(); return; }
+                touchRestartAsked = true;
+                pending = Pending.TOUCH;
+                refreshStatus();
+                openSettings(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), "Knightlingo Auto-play → turn it off, then on again.");
+                return;
             }
             refreshStatus();
             return;
@@ -329,15 +347,19 @@ public final class MainActivity extends Activity {
         boolean overlay = Settings.canDrawOverlays(this);
         boolean touch = ChessTouchService.enabled(this);
         boolean connected = ChessTouchService.current() != null;
+        if (!touch || connected) touchIdleSince = 0;
+        else if (touchIdleSince == 0) touchIdleSince = SystemClock.elapsedRealtime();
+        boolean stalled = touchIdleSince != 0 && SystemClock.elapsedRealtime() - touchIdleSince > TOUCH_STALLED_MS;
         overlayStatus.setText(overlay ? "✓ Display over other apps · Ready" : "○ Display over other apps · Permission needed");
         overlayStatus.setTextColor(overlay ? Ui.GREEN : Ui.TEXT);
-        touchStatus.setText(touch ? connected ? "✓ Auto-play touch · Ready" : "◌ Auto-play touch · Allowed, connecting" : "○ Auto-play touch · Permission needed");
+        touchStatus.setText(!touch ? "○ Auto-play touch · Permission needed" : connected ? "✓ Auto-play touch · Ready"
+                : stalled ? "! Auto-play touch · Not running, turn it off and on" : "◌ Auto-play touch · Allowed, connecting");
         touchStatus.setTextColor(touch && connected ? Ui.GREEN : Ui.TEXT);
         boolean notifications = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
         notificationStatus.setText(notifications
                 ? "✓ Status notifications · Allowed" : "○ Status notifications · Off (connection still available)");
         styleRow(overlayRow, overlayAction, !overlay);
-        styleRow(touchRow, touchAction, !touch);
+        styleRow(touchRow, touchAction, !touch || stalled);
         styleRow(notificationRow, notificationAction, !notifications);
         restrictedNote.setVisibility(touch ? View.GONE : View.VISIBLE);
         int ready = (overlay ? 1 : 0) + (touch && connected ? 1 : 0) + (TipService.running ? 1 : 0);

@@ -65,4 +65,17 @@ public class GameRecordTest {
         assertTrue(evals.get(0) > 0 && evals.get(1) > 0);
         assertEquals(1.0, evals.get(2), 0);
     }
+
+    @Test public void givesTheEngineTheMovesToARepeatedPosition() {
+        GameRecord record = new GameRecord();
+        Board board = new Board();
+        String start = board.getFen();
+        record.observe(null, start, null);
+        play(record, board, "e4 e5 Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 Ng1 Ng8");
+        assertEquals(3, record.occurrences(board.getFen()));
+        GameRecord.Line line = record.line(board.getFen());
+        assertEquals(start, line.start());
+        assertEquals(List.of("e2e4", "e7e5", "g1f3", "g8f6", "f3g1", "f6g8", "g1f3", "g8f6", "f3g1", "f6g8"), line.moves());
+        assertNull(new GameRecord().line(board.getFen()));
+    }
 }

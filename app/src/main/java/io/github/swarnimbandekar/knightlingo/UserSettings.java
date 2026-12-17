@@ -28,6 +28,8 @@ final class UserSettings {
                 "500", "0.5 s", "1000", "1 s", "2000", "2 s", "3000", "3 s");
         define("optionLines", "Their options", "How many of the opponent’s moves Hint lists while they think.", "5",
                 "0", "Off", "3", "3", "5", "5");
+        define("avoidDraws", "Avoid draws", "Stockfish sees the moves played, so when you are ahead it never repeats a position into a draw.", "true",
+                "true", "On", "false", "Off");
         define("threats", "Threats", "Say what the opponent threatens on your turn.", "true", "true", "On", "false", "Off");
         define("unprotected", "Loose pieces", "Mark pieces on the board that are attacked and not protected.", "false",
                 "false", "Off", "true", "On");
