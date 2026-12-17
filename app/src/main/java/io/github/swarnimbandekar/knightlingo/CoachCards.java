@@ -140,13 +140,23 @@ final class CoachCards {
 
     /** As above, with {@code before} (e.g. the opponent's threat) put ahead of the reasons. */
     static Card tip(String fen, MoveTip.Tip tip, StockfishEngine.Result result, String before) {
+        return tip(fen, tip, result, before, List.of());
+    }
+
+    /** As above, with the numbered moves ahead that the arrows show (Settings → Arrows ahead). */
+    static Card tip(String fen, MoveTip.Tip tip, StockfishEngine.Result result, String before, List<Coach.LineMove> ahead) {
         List<String[]> rows = new ArrayList<>();
         if (result != null && result.score() != null) rows.add(new String[]{"Eval", Coach.formatScore(result.score())});
-        String line = result == null ? "" : Coach.lineOf(fen, result.variation(), 4);
-        if (!line.isEmpty()) rows.add(new String[]{"Line", line});
+        if (ahead.size() > 1) {
+            for (Coach.LineMove move : ahead) rows.add(new String[]{move.n() + " · " + (move.mine() ? "You" : "Opponent"), move.san()});
+        } else {
+            String line = result == null ? "" : Coach.lineOf(fen, result.variation(), 4);
+            if (!line.isEmpty()) rows.add(new String[]{"Line", line});
+        }
         String why = tip.feature();
         if (tip.reasons() != null && !tip.reasons().isEmpty()) why = "• " + String.join("\n• ", tip.reasons());
-        return new Card("Best move · follow the arrow", null, null, moveLine(fen, tip.move()), before + "Why:\n" + why, null, List.of(), rows);
+        String caption = ahead.size() > 1 ? "Best line · arrows 1, 2, 3… (solid you, dashed opponent)" : "Best move · follow the arrow";
+        return new Card(caption, null, null, moveLine(fen, tip.move()), before + "Why:\n" + why, null, List.of(), rows);
     }
 
     /** A plain card holding one note. */

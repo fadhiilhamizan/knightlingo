@@ -37,7 +37,8 @@ function place(image, width, height, rgba, left = (width - image.width) >> 1, to
 
 const frame = (image) => frameFromPixels(image.width, image.height, image.data, 4);
 const CLEAR = [0, 0, 0, 0], DARK = [19, 31, 36, 255];
-const SAMPLES = fixtures().filter((f) => !f.known.length && !f.name.startsWith('firefox-dark-oscar')).slice(0, 4);
+// Clean boards only: the checkmate frame draws the mated king mid-animation, which a resize blurs.
+const SAMPLES = fixtures().filter((f) => !f.known.length && !f.name.startsWith('firefox-dark-oscar') && !f.name.includes('checkmate')).slice(0, 4);
 
 for (const size of [260, 1100]) {
   for (const [shape, ratio, height, fill] of [['21:9', 21 / 9, 1, CLEAR], ['32:9', 32 / 9, 1, DARK], ['tall', 1, 1.6, CLEAR]]) {

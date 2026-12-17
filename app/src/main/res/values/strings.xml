@@ -1,4 +1,56 @@
 <resources>
     <string name="touch_service_label">Knightlingo Auto-play</string>
     <string name="touch_service_description">When Auto-play is enabled, taps the source and destination squares on the Duolingo chessboard. It only enters moves when the board and your turn are confirmed in Oscar, friends, or random games, and waits on result or other screens. Stop it anytime with Tip’s Stop Auto-play button. Screen information is processed only on the phone.</string>
+
+    <!-- Setup screen (MainActivity) -->
+    <string name="setup_share_step_whole">Allow screen sharing when asked, then open the Duolingo game.</string>
+    <string name="setup_share_step_app">Share ‘Single app → Duolingo’ when asked.</string>
+    <string name="setup_share_hint_whole">In the sharing dialog, tap ‘Start now’, then open the Duolingo game.</string>
+    <string name="setup_share_hint_app">In the sharing dialog, select ‘Single app → Duolingo’.</string>
+    <string name="setup_touch_restart">Knightlingo Auto-play is on but Android stopped it. In Accessibility → Installed apps → Knightlingo Auto-play, turn it off, then on again. On Xiaomi, also allow Autostart for Knightlingo.</string>
+    <string name="setup_hint_start">Already granted permissions will be skipped automatically.</string>
+    <string name="setup_title">Setup</string>
+    <string name="setup_prepare">Prepare and connect</string>
+    <string name="setup_tip_only">Connect Tip only</string>
+    <string name="setup_disconnect">Disconnect</string>
+    <string name="setup_how_title">How it works</string>
+    <string name="setup_how_switch">On the game screen, switch TIP and Auto-play on or off.</string>
+    <string name="setup_how_stop">Stop Auto-play any time to play by hand.</string>
+    <string name="setup_how_drag">Drag the panel to move it. Tap buttons briefly.</string>
+    <string name="setup_check_updates">Check for updates</string>
+    <string name="setup_open">Open ›</string>
+    <string name="toast_overlay">Turn on ‘Display over other apps’ for Knightlingo.</string>
+    <string name="toast_touch_restart">Installed apps (or Downloaded apps) → Knightlingo Auto-play → turn it off, then on again.</string>
+    <string name="toast_touch_on">Installed apps (or Downloaded apps) → Knightlingo Auto-play → turn it on.</string>
+    <string name="toast_notifications">Allow notifications for Knightlingo.</string>
+    <string name="toast_restricted">Tap ⋮ (top right) → Allow restricted settings, then turn on Knightlingo Auto-play in Accessibility.</string>
+    <string name="hint_overlay">Enable ‘Display over other apps’ for Knightlingo, then return here to continue.</string>
+    <string name="hint_touch">Go to Accessibility → Installed apps → Knightlingo Auto-play, enable it, then return here.</string>
+    <string name="hint_touch_waiting">Touch permission is granted. Waiting for the service to connect…</string>
+    <string name="toast_touch_cycle">Knightlingo Auto-play → turn it off, then on again.</string>
+    <string name="hint_capture_cancelled">Screen connection cancelled. Use Connect to start again.</string>
+    <string name="status_overlay_ready">✓ Display over other apps · Ready</string>
+    <string name="status_overlay_needed">○ Display over other apps · Permission needed</string>
+    <string name="status_touch_needed">○ Auto-play touch · Permission needed</string>
+    <string name="status_touch_ready">✓ Auto-play touch · Ready</string>
+    <string name="status_touch_stalled">! Auto-play touch · Not running, turn it off and on</string>
+    <string name="status_touch_connecting">◌ Auto-play touch · Allowed, connecting</string>
+    <string name="status_notifications_on">✓ Status notifications · Allowed</string>
+    <string name="status_notifications_off">○ Status notifications · Off (connection still available)</string>
+    <string name="status_screen_off">○ Duolingo screen sharing · Allow when connecting</string>
+    <string name="button_connected">Connected</string>
+    <string name="button_preparing">Preparing…</string>
+    <string name="button_connect">Connect to Duolingo</string>
+    <string name="hint_still_needed">Permission is still needed. Use Connect to continue setup, or connect Tip only.</string>
+    <string name="setup_restricted_note">Knightlingo Auto-play greyed out or blocked? Tap here, then ⋮ → Allow restricted settings, and try Accessibility again.</string>
+    <string name="setup_footer">Built for Oscar, friends and random games in portrait dark mode. Auto-play waits on the result screen and resumes with the next game. Screen sharing is approved each time.\n\nEverything is processed on your phone. Images and video are never stored or sent.\n\nKnightlingo is an independent app, not affiliated with Duolingo.</string>
+    <string name="toast_no_browser">No browser found. Visit %1$s</string>
+    <string name="setup_update_note">You have v%1$s. This opens the latest release on GitHub; Knightlingo itself never goes online.</string>
+    <string name="status_screen_connected">✓ Screen connected · %1$s</string>
+
+    <!-- The connection's notification (TipService) -->
+    <string name="notification_channel">Screen connection status</string>
+    <string name="notification_title">Knightlingo · Chess coach</string>
+    <string name="notification_text">Receiving screen · Long-press the Tip button to stop</string>
+    <string name="notification_stop">Stop</string>
 </resources>

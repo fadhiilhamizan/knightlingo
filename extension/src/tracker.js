@@ -275,7 +275,8 @@ function rebuild(observation, whiteBottom, preferMine) {
       const previous = new Chess(`${observed} ${side === 'w' ? 'b' : 'w'} - - 0 1`, { skipValidation: true });
       if (previous.inCheck()) continue;
       const candidate = new Chess(`${observed} ${side} ${rights || '-'} ${passant(observation, whiteBottom, moved)} 0 1`);
-      if (candidate.moves().length) legal.push(candidate);
+      // A finished game (checkmate or stalemate) has no moves left but is still a real position.
+      if (candidate.moves().length || candidate.isCheckmate() || candidate.isStalemate()) legal.push(candidate);
     } catch { /* not a legal position with this side to move */ }
   }
   if (legal.length === 1 || (legal.length && preferMine && moved === '.')) return legal[0];

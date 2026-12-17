@@ -226,6 +226,33 @@ final class Coach {
         }
     }
 
+    /** One move of the hint's line ahead: its number, whether it is the player's, and how it reads. */
+    record LineMove(int n, String uci, String san, boolean mine, boolean capture) {}
+
+    /**
+     * Settings → Arrows ahead: the first {@code count} legal moves of {@code variation} from {@code fen},
+     * numbered from 1; {@code mine} is true for the side to move in {@code fen}. Same as hintline.js.
+     */
+    static List<LineMove> lineAhead(String fen, String variation, int count) {
+        List<LineMove> moves = new ArrayList<>();
+        if (fen == null || variation == null || count < 1) return moves;
+        Board board = board(fen);
+        Side mover = board.getSideToMove();
+        for (String uci : variation.trim().split("\\s+")) {
+            if (uci.isEmpty() || moves.size() >= count) break;
+            Move move = parse(board, uci);
+            if (move == null) break;
+            boolean capture = board.getPiece(move.getTo()) != com.github.bhlangonijr.chesslib.Piece.NONE
+                    || board.getEnPassantTarget() == move.getTo() && board.getPiece(move.getFrom()).getPieceType() == com.github.bhlangonijr.chesslib.PieceType.PAWN;
+            boolean mine = board.getSideToMove() == mover;
+            String san = san(board.getFen(), move);
+            board.doMove(move);
+            moves.add(new LineMove(moves.size() + 1, uci, san, mine, capture));
+            if (board.isMated() || board.isDraw() || board.isStaleMate()) break;
+        }
+        return moves;
+    }
+
     /** The engine's principal variation as numbered SAN, at most {@code limit} plies. */
     static String lineOf(String fen, String variation, int limit) {
         Board board = board(fen);

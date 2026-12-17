@@ -181,6 +181,28 @@ public class LearnTest {
         assertNull(auto.wanted(afterE4, true, false, false, false));
     }
 
+    @Test public void gradeAutoMovesGradesAutoPlaysMovesToo() {
+        String afterE4 = after(START, "e4");
+        LearnSession auto = new LearnSession();
+        auto.gradeAuto = true;
+        auto.onPosition(null, START, "start", true, false);
+        auto.onPosition(START, afterE4, "successor", true, true);
+        assertEquals("Settings → Grade Auto moves queues the Auto move", START, auto.wanted(afterE4, true, false, false, false));
+    }
+
+    @Test public void theHintsLineAheadIsNumberedAndSaysWhoseMoveEachIs() {
+        List<Coach.LineMove> moves = Coach.lineAhead(START, "e2e4 e7e5 g1f3 b8c6", 3);
+        assertEquals(3, moves.size());
+        assertEquals("e4", moves.get(0).san());
+        assertTrue(moves.get(0).mine());
+        assertFalse(moves.get(1).mine());
+        assertEquals(3, moves.get(2).n());
+        assertEquals("stops at an illegal move", 1, Coach.lineAhead(START, "e2e4 e2e4", 5).size());
+        List<Coach.LineMove> mate = Coach.lineAhead("rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2", "d8h4 a2a3", 4);
+        assertEquals("stops at mate", 1, mate.size());
+        assertTrue(Coach.lineAhead("rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2", "e4d5", 1).get(0).capture());
+    }
+
     @Test public void theFinishedGamesReviewIsKeptButNotShownWhenTheNextGameStarts() {
         LearnSession session = new LearnSession();
         session.onPosition(null, START, "start", true, false);

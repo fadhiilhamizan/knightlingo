@@ -9,6 +9,12 @@ const MIN_FRAME = 240;
 const TIE_MARGIN = 0.002;
 /** How much better one outline must fit for it to settle a tie. */
 const SHAPE_GAP = 0.005;
+/**
+ * An outline win at least this clear makes the square certain. A thinner one still picks the piece,
+ * but leaves the square doubtful, so the tracker checks it against the legal moves (mid-game) or the
+ * kings and the second guess (cold start) instead of trusting a near coin-flip.
+ */
+const SHAPE_SURE = 0.02;
 
 /** A frame over RGBA bytes (canvas ImageData) or RGB bytes (test fixtures). */
 export function frameFromPixels(width, height, data, channels = 4) {
@@ -99,8 +105,8 @@ function columns(source, left, width) {
 
 class Match {
   /** {@code second}: the next best piece; {@code settled}: a colour tie the piece's outline decided. */
-  constructor(piece, error, margin, scale, normalError, second = '.', settled = false) {
-    Object.assign(this, { piece, error, margin, scale, normalError, second, settled });
+  constructor(piece, error, margin, scale, normalError, second = '.', settled = false, shapeGap = 0) {
+    Object.assign(this, { piece, error, margin, scale, normalError, second, settled, shapeGap });
   }
   /**
    * A close fit, or a slightly looser one that no other piece comes near: browsers draw the web
@@ -108,7 +114,7 @@ class Match {
    */
   confident() {
     return (this.error <= 0.032 && this.margin >= 0.002) || (this.error <= 0.045 && this.margin >= 0.012)
-      || (this.settled && this.error <= 0.045);
+      || (this.settled && this.shapeGap >= SHAPE_SURE && this.error <= 0.045);
   }
   /**
    * A selected piece is drawn enlarged. Phone art matches its template closely (error < 0.02); the
@@ -507,18 +513,19 @@ export class BoardVision {
       if (errors[i] < best) { second = best; secondIndex = bestIndex; best = errors[i]; bestIndex = i; }
       else if (errors[i] < second) { second = errors[i]; secondIndex = i; }
     }
-    let piece = this.names[bestIndex], other = this.names[secondIndex], settled = false;
+    let piece = this.names[bestIndex], other = this.names[secondIndex], settled = false, shapeGap = 0;
     // Two different pieces fit the colours almost equally well (a web piece drawn a little
     // differently from its template): the one whose outline fits the drawn shape better wins.
     if (second - best < TIE_MARGIN && piece.toLowerCase() !== other.toLowerCase()) {
       const drawn = outline(normal, n);
       const mine = mismatch(drawn, this.shapes.get(piece.toLowerCase())), theirs = mismatch(drawn, this.shapes.get(other.toLowerCase()));
-      if (Math.abs(mine - theirs) >= SHAPE_GAP) {
+      shapeGap = Math.abs(mine - theirs);
+      if (shapeGap >= SHAPE_GAP) {
         settled = true;
         if (theirs < mine) [piece, other] = [other, piece];
       }
     }
-    return new Match(piece, best, second - best, scales[bestIndex], normalError, other, settled);
+    return new Match(piece, best, second - best, scales[bestIndex], normalError, other, settled, shapeGap);
   }
 
   static localBackground(frame, left, top, cell, backgrounds, excluded) {

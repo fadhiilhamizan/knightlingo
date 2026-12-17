@@ -25,9 +25,7 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.Gravity;
-import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -110,7 +108,8 @@ public final class TipService extends Service {
     private ReviewSheet reviewSheet;
     private TextView frameLabel;
     private ArrowView arrow;
-    private WindowManager.LayoutParams panelParams;
+    /** Places the dock on screen and drags it; null while the dock is not shown. */
+    private DockWindow dockWindow;
     private MediaProjection projection;
     private VirtualDisplay display;
     private ImageReader reader;
@@ -172,7 +171,6 @@ public final class TipService extends Service {
     private long failedReadMillis;
     private long lastVisionIssueAt;
     private long boardReads;
-    private boolean panelInteracting;
     private final Runnable autoLoop = new Runnable() {
         @Override public void run() {
             if (!running || releasing) return;
@@ -209,7 +207,7 @@ public final class TipService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         windows = getSystemService(WindowManager.class);
-        NotificationChannel channel = new NotificationChannel(CHANNEL, "Screen connection status", NotificationManager.IMPORTANCE_LOW);
+        NotificationChannel channel = new NotificationChannel(CHANNEL, getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW);
         getSystemService(NotificationManager.class).createNotificationChannel(channel);
     }
 
@@ -277,10 +275,10 @@ public final class TipService extends Service {
         PendingIntent stop = PendingIntent.getService(this, 2, new Intent(this, TipService.class).setAction(STOP), PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle("Knightlingo · Chess coach")
-                .setContentText("Receiving screen · Long-press the Tip button to stop")
+                .setContentTitle(getString(R.string.notification_title))
+                .setContentText(getString(R.string.notification_text))
                 .setContentIntent(open)
-                .addAction(new Notification.Action.Builder(null, "Stop", stop).build())
+                .addAction(new Notification.Action.Builder(null, getString(R.string.notification_stop), stop).build())
                 .setOngoing(true)
                 .setCategory(Notification.CATEGORY_SERVICE)
                 .build();
@@ -632,35 +630,17 @@ public final class TipService extends Service {
             panelStatus.reset();
             statusWindowAt = windowAt;
         }
-        String side = ""; // the colour has its own chip in the status row
         updateSideChip(now);
         boolean learning = learnOn && !auto.enabled() && reliable && !observedTerminal && !ready;
         String pending = learning ? session.pendingSan() : null;
-        String label = auto.waitingForNextGame() ? "Game over"
-                : auto.promotionPending() ? side + "Choose a promotion"
-                : waiting ? side + (auto.waitingForMove() ? "Checking the move…" : !inputWait.isEmpty() ? "Waiting" : "Re-reading the board…")
-                : pending != null ? "Grading " + pending + "…"
-                : learning ? side + (myTurn ? (tipOn ? "Your turn · finding a hint…" : "Your turn · guess!") : "Opponent’s turn")
-                : ready ? side + "Your turn"
-                : auto.enabled() && reliable && !observedTerminal ? side + (auto.lose ? (myTurn ? "Auto · losing on purpose" : "Auto (Lose) · opponent’s turn")
-                        : myTurn ? "Auto is thinking…" : "Auto · opponent’s turn")
-                : tipOn && reliable && myTurn && !observedTerminal && lastError == null ? side + "Thinking…"
-                : (reliable ? side : "") + coachStatus;
-        String detail = wholeScreenDetected ? "Disconnect, then reconnect with ‘Single app → Duolingo’."
-                : !inputWait.isEmpty() ? inputWait : auto.promotionPending() ? "Pick the promotion piece on the board."
-                : auto.waitingForNextGame() ? "Open a new game to continue."
-                : auto.waitingForBoard() ? boardHint(now).trim()
-                : auto.waitingForMove() || ready || learning || auto.enabled() ? ""
-                : lastError != null ? lastError : !auto.note().isEmpty() ? auto.note()
-                : !reliable ? (coachDetail.isEmpty() ? "Keep the whole board visible on screen." : coachDetail.replace('\n', ' ')) + boardHint(now)
-                : observedTerminal ? (session.hasReview() ? "Tap 📊 Review to see how you did." : "")
-                : !tipOn && myTurn ? "Tap ♞ Hint for the best move, or 🎓 Learn to practise guessing it." : "";
-        if (cardEnlarged) { label = "Paused · card enlarged"; detail = "Tap ⤡ Smaller to read the board again."; }
-        PanelStatus.Text shown = panelStatus.update(now, new PanelStatus.Text(label, detail), waiting || !reliable || !fresh);
-        int dot = wholeScreenDetected || lastError != null ? Ui.RED : ready ? Ui.GREEN
-                : waiting || (tipOn || learnOn) && !reliable || tipOn && myTurn && !observedTerminal ? Ui.YELLOW
-                : auto.enabled() || auto.waitingForNextGame() ? Ui.BLUE : pending != null || learning && myTurn ? Ui.PURPLE
-                : observedTerminal && reliable ? Ui.GREEN : tipOn ? Ui.GREEN : Ui.SUBTLE;
+        DockStatus.Shown statusLine = DockStatus.of(new DockStatus.State(
+                ready, waiting, learning, pending, tipOn, learnOn, myTurn, reliable, observedTerminal,
+                auto.enabled(), auto.lose, auto.waitingForNextGame(), auto.promotionPending(),
+                auto.waitingForBoard(), auto.waitingForMove(), auto.note(),
+                inputWait, lastError, coachStatus, coachDetail, auto.waitingForBoard() || !reliable ? boardHint(now) : "",
+                wholeScreenDetected, session.hasReview(), cardEnlarged));
+        PanelStatus.Text shown = panelStatus.update(now, new PanelStatus.Text(statusLine.label(), statusLine.detail()), waiting || !reliable || !fresh);
+        int dot = statusLine.dot();
         ((android.graphics.drawable.GradientDrawable) dotView.getBackground()).setColor(dot);
         if (!android.text.TextUtils.equals(frameLabel.getText(), shown.label())) {
             frameLabel.setText(shown.label());
@@ -677,7 +657,7 @@ public final class TipService extends Service {
             String gradingSan = grading ? session.pendingSan() : null;
             HintSteps.Step step = ready ? currentHintStep(analysis) : null;
             Block tipBlock = !ready ? null : block("tip " + analysis.fen(), step == null
-                    ? CoachCards.tip(analysis.fen(), analysis.tip(), analysis.result(), threatLine())
+                    ? CoachCards.tip(analysis.fen(), analysis.tip(), analysis.result(), threatLine(), lineAhead(analysis))
                     : new CoachCards.Card("Hint · step " + step.step() + " of " + HintSteps.LAST, null, null, step.title(), threatLine() + step.note(), null,
                             List.of(), List.of(), List.of(), List.of(new CoachCards.Action("hint-more", step.step() == 1 ? "Show where it goes" : "Show why", true))));
             Block mineBlock = gradingSan != null
@@ -754,7 +734,8 @@ public final class TipService extends Service {
             BoardVision.Observation board = observedBoard;
             if (arrow != null && board != null) {
                 HintSteps.Step step = currentHintStep(analysis);
-                arrow.update(board, analysis.tip(), observedWhiteBottom, step != null && !step.showArrow());
+                arrow.update(board, analysis.tip(), observedWhiteBottom, step != null && !step.showArrow(),
+                        step != null ? List.of() : lineAhead(analysis));
                 drawn = new ArrowGuard.Shown(board.left(), board.top(), board.size(), analysis.tip().move(), observedWhiteBottom);
             }
         } else if (arrow != null) arrow.update(null, null, true);
@@ -782,7 +763,7 @@ public final class TipService extends Service {
     }
 
     private void runAuto() {
-        if (!running || releasing || !auto.enabled() || panelInteracting) return;
+        if (!running || releasing || !auto.enabled() || panelInteracting()) return;
         long now = SystemClock.elapsedRealtime();
         if (!capturedVisible || wholeScreenDetected) {
             waitForInput(wholeScreenDetected ? "Reconnect the screen with\n‘Single app → Duolingo’." : "Waiting for the game screen.\nWe’ll continue when you return.", now);
@@ -822,7 +803,7 @@ public final class TipService extends Service {
         Log.i(TAG, "AUTO_TAP_MOVE " + action.move() + " selected=" + action.sourceSelected() + " attempt=" + action.attempt());
         Runnable destination = () -> {
             if (!auto.pending(action) || releasing) return;
-            if (panelInteracting || cardEnlarged || !capturedVisible || wholeScreenDetected || panelCovers(action.toX(), action.toY())) {
+            if (panelInteracting() || cardEnlarged || !capturedVisible || wholeScreenDetected || panelCovers(action.toX(), action.toY())) {
                 finishMove(action, false);
                 return;
             }
@@ -1065,19 +1046,13 @@ public final class TipService extends Service {
         reviewSheet = new ReviewSheet(this, windows, this::dockRect, () -> practice().stats().summary(), () -> practice().puzzles().size(),
                 () -> { startPractice(); showCurrentTip(); });
 
-        panelParams = new WindowManager.LayoutParams(width, WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | Ui.hiddenFromCapture(), PixelFormat.TRANSLUCENT);
-        panelParams.gravity = Gravity.TOP | Gravity.LEFT;
-        panelParams.x = Math.max(0, windows.getMaximumWindowMetrics().getBounds().width() - width - Ui.dp(this, 8));
-        panelParams.y = Ui.dp(this, 12);
-        windows.addView(panel, panelParams);
+        dockWindow = new DockWindow(this, windows, panel, width, this::updateProbe);
         toggle.setOnClickListener(view -> setTip(!tipOn));
         toggle.setOnLongClickListener(view -> {
             stopSelf();
             return true;
         });
-        DragListener drag = new DragListener();
+        View.OnTouchListener drag = dockWindow.dragListener();
         // Drag from anywhere but the card, which scrolls; a short press stays a tap.
         panel.setClickable(true);
         for (View surface : new View[]{panel, status, toggle, autoButton, learnButton, reviewButton}) surface.setOnTouchListener(drag);
@@ -1087,80 +1062,20 @@ public final class TipService extends Service {
     }
 
     /** Where the dock is on screen, for the review card to open next to it. */
-    private Rect dockRect() {
-        if (panel == null || !panel.isAttachedToWindow()) return null;
-        int[] at = new int[2];
-        panel.getLocationOnScreen(at);
-        return new Rect(at[0], at[1], at[0] + panel.getWidth(), at[1] + panel.getHeight());
-    }
+    private Rect dockRect() { return panel == null || dockWindow == null ? null : dockWindow.rect(); }
 
-    /**
-     * The dock's width follows its content, and the screen turns between portrait and landscape:
-     * never let the dock slide past an edge.
-     */
-    private void keepPanelOnScreen() {
-        if (panel == null || !panel.isAttachedToWindow()) return;
-        Rect bounds = windows.getMaximumWindowMetrics().getBounds();
-        int x = Math.max(0, Math.min(panelParams.x, bounds.width() - panel.getWidth()));
-        int y = Math.max(0, Math.min(panelParams.y, bounds.height() - Ui.dp(this, 120)));
-        if (x == panelParams.x && y == panelParams.y) return;
-        panelParams.x = x;
-        panelParams.y = y;
-        windows.updateViewLayout(panel, panelParams);
-    }
+    /** Never let the dock slide past an edge (see {@link DockWindow#keepOnScreen()}). */
+    private void keepPanelOnScreen() { if (panel != null && dockWindow != null) dockWindow.keepOnScreen(); }
 
-    private final class DragListener implements android.view.View.OnTouchListener {
-        private float startX, startY;
-        private int originalX, originalY;
-        private boolean moved;
+    /** A finger is on the dock: Auto-play waits meanwhile. */
+    private boolean panelInteracting() { DockWindow window = dockWindow; return window != null && window.interacting(); }
 
-        @Override public boolean onTouch(android.view.View view, MotionEvent event) {
-            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                panelInteracting = true;
-                startX = event.getRawX();
-                startY = event.getRawY();
-                originalX = panelParams.x;
-                originalY = panelParams.y;
-                moved = false;
-                return false;
-            }
-            if (event.getActionMasked() == MotionEvent.ACTION_MOVE) {
-                float dx = event.getRawX() - startX;
-                float dy = event.getRawY() - startY;
-                if (Math.hypot(dx, dy) > ViewConfiguration.get(TipService.this).getScaledTouchSlop()) {
-                    moved = true;
-                    view.cancelLongPress();
-                }
-                if (moved) {
-                    android.view.WindowMetrics metrics = windows.getMaximumWindowMetrics();
-                    Rect bounds = metrics.getBounds();
-                    android.graphics.Insets insets = metrics.getWindowInsets().getInsetsIgnoringVisibility(
-                            android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());
-                    panelParams.x = Math.max(0, Math.min(bounds.width() - panel.getWidth(), originalX + (int) dx));
-                    panelParams.y = Math.max(0, Math.min(bounds.height() - insets.top - insets.bottom - panel.getHeight(), originalY + (int) dy));
-                    windows.updateViewLayout(panel, panelParams);
-                    panel.post(TipService.this::updateProbe);
-                    return true;
-                }
-            }
-            if (event.getActionMasked() == MotionEvent.ACTION_UP || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
-                panelInteracting = false;
-                if (moved) {
-                    view.setPressed(false);
-                    Log.i(TAG, "PANEL_MOVED x=" + panelParams.x + " y=" + panelParams.y);
-                    return true;
-                }
-            }
-            return false;
-        }
-    }
-
-    /** Rebuilds the dock's card only when what it shows changed, and keeps it off the board. */
     /** Puts settings that live in other objects into effect. */
     private void applySettings() {
         history.setLimit(settings.number("historySize"));
         auto.delay = settings.number("autoDelayMs");
         auto.lose = "lose".equals(settings.get("autoGoal"));
+        session.gradeAuto = "true".equals(settings.get("gradeAuto"));
         engineMs = settings.number("engineMs");
         optionLines = settings.number("optionLines");
         session.avoidDraws = settings.on("avoidDraws");
@@ -1238,6 +1153,18 @@ public final class TipService extends Service {
     }
 
     private String threatLine() { return notes.threatLine(observedFen, settings.on("threats")); }
+
+    /** Settings → Arrows ahead: the best line from the hinted position, numbered; empty for one arrow. */
+    private List<Coach.LineMove> lineAhead(LearnSession.Analysis analysis) {
+        int count;
+        try { count = Integer.parseInt(settings.get("hintArrows")); } catch (NumberFormatException e) { count = 1; }
+        if (count <= 1 || analysis == null || analysis.result() == null) return List.of();
+        String key = analysis.fen() + "|" + count + "|" + analysis.result().variation();
+        if (!key.equals(lineKey)) { lineKey = key; lineMoves = Coach.lineAhead(analysis.fen(), analysis.result().variation(), count); }
+        return lineMoves;
+    }
+    private String lineKey = "";
+    private List<Coach.LineMove> lineMoves = List.of();
 
     /** How far the hint for the current position is revealed: null for a whole-move hint. */
     private HintSteps.Step currentHintStep(LearnSession.Analysis analysis) {
@@ -1387,6 +1314,7 @@ public final class TipService extends Service {
             if (panel.isAttachedToWindow()) windows.removeViewImmediate(panel);
             if (reviewSheet != null) reviewSheet.hide();
             panel = null;
+            dockWindow = null;
         }
         if (projection != null) projection.unregisterCallback(projectionCallback);
         if (display != null) display.release();

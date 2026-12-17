@@ -53,6 +53,9 @@ final class LearnSession {
      */
     private final java.util.Set<String> autoSent = new java.util.HashSet<>();
 
+    /** Settings → Grade Auto moves: grade Auto-play's moves like the player's own. */
+    volatile boolean gradeAuto;
+
     synchronized void autoSent(String fen, String move) { autoSent.add(GameRecord.key(fen) + " " + move); }
     /** Every move of this game seen on the board, with the engine's scores: the review's replay and PGN. */
     private GameRecord record = new GameRecord();
@@ -169,7 +172,7 @@ final class LearnSession {
         for (Coach.Step move : moves) {
             boolean opponent = move.color() != mine;
             // Auto-play's own moves are Stockfish's, not the player's: only the opponent's are graded.
-            if (!opponent && (autoOn || autoSent.contains(GameRecord.key(move.before()) + " " + move.uci()))) { autoPlayed++; if (finished(move.after())) gameOver = true; continue; }
+            if (!opponent && !gradeAuto && (autoOn || autoSent.contains(GameRecord.key(move.before()) + " " + move.uci()))) { autoPlayed++; if (finished(move.after())) gameOver = true; continue; }
             String number = move.before().split(" ")[5];
             boolean ended = finished(move.after());
             jobs.add(new Job(move, opponent, number + (move.color() == 'w' ? "." : "…"), ended));

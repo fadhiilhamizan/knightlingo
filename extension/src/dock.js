@@ -4,6 +4,7 @@
 
 import { render, mount } from './dom.js';
 import { miniBoard } from './miniboard.js';
+import { save, storageFailed } from './store.js';
 
 const TONES = { green: '#58cc02', blue: '#1cb0f6', yellow: '#ffc800', red: '#ff4b4b', purple: '#ce82ff', subtle: '#52656d' };
 const WIDTH = 296;
@@ -132,7 +133,7 @@ export function createDock({ onTip, onAuto, onLearn, onReview, onExpand, onSwapS
     if (stored.dockWanted === false) wanted = false;
     if (stored.dockPosition) position = stored.dockPosition;
     place();
-  }).catch(() => {});
+  }).catch(storageFailed('get', ['dockWanted', 'dockPosition']));
 
   // The dock is anchored by its top-left corner, so a body that grows never moves the buttons.
   function place() {
@@ -178,7 +179,7 @@ export function createDock({ onTip, onAuto, onLearn, onReview, onExpand, onSwapS
     if (drag.moved) {
       suppressClick = true;
       dock.classList.remove('dragging');
-      chrome.storage.local.set({ dockPosition: position }).catch(() => {});
+      save({ dockPosition: position });
     }
     drag = null;
   };
@@ -226,7 +227,7 @@ export function createDock({ onTip, onAuto, onLearn, onReview, onExpand, onSwapS
 
   function setWanted(value) {
     wanted = value;
-    chrome.storage.local.set({ dockWanted: value }).catch(() => {});
+    save({ dockWanted: value });
     if (!value) dock.hidden = true;
   }
 

@@ -2,6 +2,7 @@ package io.github.swarnimbandekar.knightlingo;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.view.View;
@@ -16,6 +17,7 @@ final class ArrowView extends View {
     private boolean capture;
     /** A step-by-step hint's first step: only the piece to move is ringed. */
     private boolean fromOnly;
+    private java.util.List<Coach.LineMove> line = java.util.List.of();
     private final Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private BoardVision.Observation labelBoard;
     private boolean labelWhiteBottom;
@@ -30,6 +32,12 @@ final class ArrowView extends View {
     void update(BoardVision.Observation board, MoveTip.Tip tip, boolean whiteBottom) { update(board, tip, whiteBottom, false); }
 
     void update(BoardVision.Observation board, MoveTip.Tip tip, boolean whiteBottom, boolean fromOnly) {
+        update(board, tip, whiteBottom, fromOnly, java.util.List.of());
+    }
+
+    /** As above, with the hint's numbered moves ahead (Settings → Arrows ahead); one move draws no numbers. */
+    void update(BoardVision.Observation board, MoveTip.Tip tip, boolean whiteBottom, boolean fromOnly, java.util.List<Coach.LineMove> line) {
+        this.line = line == null ? java.util.List.of() : line;
         this.fromOnly = fromOnly;
         this.board = board;
         this.move = tip == null ? null : tip.move();
@@ -99,9 +107,6 @@ final class ArrowView extends View {
         }
         float length = (float) Math.hypot(endX - startX, endY - startY);
         if (length < 1) return;
-        float ux = (endX - startX) / length;
-        float uy = (endY - startY) / length;
-        float head = cell * .35f;
 
         int color = capture ? Ui.CAPTURE : Ui.GREEN;
         float inset = cell * .025f;
@@ -117,13 +122,77 @@ final class ArrowView extends View {
         canvas.drawRoundRect(endX - half, endY - half, endX + half, endY + half,
                 cell * .06f, cell * .06f, paint);
 
+        // Each numbered move's disc, placed in move order so that discs never cover one another.
+        float[][] segments = new float[line.size()][];
+        for (int i = 0; i < line.size(); i++) {
+            String uci = line.get(i).uci();
+            segments[i] = new float[]{x(uci.charAt(0), cell) - location[0], y(uci.charAt(1), cell) - location[1],
+                    x(uci.charAt(2), cell) - location[0], y(uci.charAt(3), cell) - location[1]};
+        }
+        float[][] discs = discSpots(segments, cell);
+        // The moves after the best one, last first so the best is drawn on top: green the player's,
+        // red and dashed the opponent's, so they stand apart without telling red from green.
+        boolean numbered = line.size() > 1;
+        for (int i = line.size() - 1; i >= 1; i--) {
+            Coach.LineMove next = line.get(i);
+            float[] s = segments[i];
+            int tint = next.mine() ? (next.capture() ? Ui.CAPTURE : Ui.GREEN) : Ui.RED;
+            int alpha = Math.round(255 * Math.max(.55f, 1 - (next.n() - 1) * .1f));
+            drawArrow(canvas, s[0], s[1], s[2], s[3], cell, tint, .09f, alpha, next.n(), discs[i], !next.mine());
+        }
         paint.setColor(color);
         paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeCap(Paint.Cap.ROUND);
         paint.setStrokeWidth(cell * .12f);
         canvas.drawCircle(startX, startY, cell * .25f, paint);
+        drawArrow(canvas, startX, startY, endX, endY, cell, color, .12f, 255, numbered ? 1 : 0, numbered ? discs[0] : null, false);
+    }
+
+    /** Where along a shaft a number disc may sit, the preferred spot first. Same as hintline.js. */
+    static final float[] DISC_SPOTS = {.38f, .62f, .25f, .75f, .5f};
+    /** A disc's radius, in cells. */
+    static final float DISC_RADIUS = .17f;
+
+    /**
+     * The centre {x, y} of each numbered arrow's disc, in move order, for segments {sx, sy, ex, ey}.
+     * Each disc takes the first spot along its shaft that clears the discs placed before it; when
+     * none is clear, the one furthest from them. Same as discSpots in hintline.js.
+     */
+    static float[][] discSpots(float[][] segments, float cell) {
+        float[][] placed = new float[segments.length][];
+        float clearance = cell * (DISC_RADIUS * 2 + .04f);
+        for (int i = 0; i < segments.length; i++) {
+            float[] s = segments[i];
+            float[] best = null;
+            double bestGap = -1;
+            for (float t : DISC_SPOTS) {
+                float x = s[0] + (s[2] - s[0]) * t, y = s[1] + (s[3] - s[1]) * t;
+                double gap = Double.POSITIVE_INFINITY;
+                for (int j = 0; j < i; j++) gap = Math.min(gap, Math.hypot(placed[j][0] - x, placed[j][1] - y));
+                if (gap >= clearance) { best = new float[]{x, y}; break; }
+                if (gap > bestGap) { bestGap = gap; best = new float[]{x, y}; }
+            }
+            placed[i] = best;
+        }
+        return placed;
+    }
+
+    /** A shaft and a head, dashed when {@code dashed}, and the move's number in a disc at {@code disc} when n > 0. */
+    private void drawArrow(Canvas canvas, float startX, float startY, float endX, float endY, float cell, int color, float width, int alpha, int n,
+                           float[] disc, boolean dashed) {
+        float length = (float) Math.hypot(endX - startX, endY - startY);
+        if (length < 1) return;
+        float ux = (endX - startX) / length;
+        float uy = (endY - startY) / length;
+        float head = cell * (width >= .12f ? .35f : .3f);
+        paint.setColor(color);
+        paint.setAlpha(alpha);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setStrokeWidth(cell * width);
+        if (dashed) paint.setPathEffect(new DashPathEffect(new float[]{cell * .14f, cell * .22f}, 0));
         canvas.drawLine(startX + ux * cell * .25f, startY + uy * cell * .25f,
                 endX - ux * head * .6f, endY - uy * head * .6f, paint);
+        paint.setPathEffect(null);
         triangle.reset();
         triangle.moveTo(endX, endY);
         triangle.lineTo(endX - ux * head - uy * head * .55f, endY - uy * head + ux * head * .55f);
@@ -131,7 +200,23 @@ final class ArrowView extends View {
         triangle.close();
         paint.setStyle(Paint.Style.FILL);
         canvas.drawPath(triangle, paint);
-
+        if (n <= 0) return;
+        float bx = disc != null ? disc[0] : startX + (endX - startX) * DISC_SPOTS[0];
+        float by = disc != null ? disc[1] : startY + (endY - startY) * DISC_SPOTS[0];
+        paint.setAlpha(255);
+        paint.setColor(0xff131f24);
+        canvas.drawCircle(bx, by, cell * DISC_RADIUS, paint);
+        paint.setColor(color);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(cell * .04f);
+        canvas.drawCircle(bx, by, cell * DISC_RADIUS, paint);
+        labelPaint.setStyle(Paint.Style.FILL);
+        labelPaint.setColor(0xffffffff);
+        labelPaint.setTypeface(Ui.weight(800));
+        labelPaint.setTextSize(cell * .22f);
+        labelPaint.setTextAlign(Paint.Align.CENTER);
+        Paint.FontMetrics metrics = labelPaint.getFontMetrics();
+        canvas.drawText(String.valueOf(n), bx, by - (metrics.ascent + metrics.descent) / 2, labelPaint);
     }
 
     private float x(char file, float cell) { return board.left() + ((whiteBottom ? file - 'a' : 'h' - file) + .5f) * cell; }

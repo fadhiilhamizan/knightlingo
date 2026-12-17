@@ -24,6 +24,8 @@ final class UserSettings {
     static {
         define("hintLevel", "Hint", "Step by step: first which piece, then where, then the whole move.", "full",
                 "full", "Whole move", "steps", "Step by step");
+        define("hintArrows", "Arrows ahead", "How many moves the hint draws, numbered in order: 1 is your best move only; more add the opponent’s best reply (red, dashed), your next move (green), and so on.", "1",
+                "1", "1", "2", "2", "3", "3", "4", "4", "6", "6");
         define("engineMs", "Thinking time", "Longer is stronger but slower.", "1000",
                 "500", "0.5 s", "1000", "1 s", "2000", "2 s", "3000", "3 s");
         define("optionLines", "Their options", "How many of the opponent’s moves Hint lists while they think.", "5",
@@ -35,6 +37,8 @@ final class UserSettings {
                 "false", "Off", "true", "On");
         define("autoGoal", "Auto goal", "Lose gives the game away on purpose (hangs pieces until mated), to bring your rating down.", "win",
                 "win", "Win", "lose", "Lose");
+        define("gradeAuto", "Grade Auto moves", "Off: the review grades only the moves you play yourself. On: Auto-play’s moves are graded too, as if you had played them.", "false",
+                "false", "Off", "true", "On");
         define("autoDelayMs", "Auto pause", "Wait before Auto-play moves.", "0", "0", "None", "1000", "1 s", "2000", "2 s", "4000", "4 s");
         define("historySize", "History", "How many earlier cards ‹ › keeps.", "10", "5", "5", "10", "10", "20", "20");
         define("textSize", "Text size", "", "100", "90", "Small", "100", "Normal", "115", "Large", "130", "Larger");

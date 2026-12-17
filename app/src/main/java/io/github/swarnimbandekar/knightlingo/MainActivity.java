@@ -24,16 +24,14 @@ import android.widget.Toast;
 public final class MainActivity extends Activity {
     /** Android 13 has no single-app sharing; it always shares the whole screen. */
     private static final boolean WHOLE_SCREEN_ONLY = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
-    private static final String SHARE_STEP = WHOLE_SCREEN_ONLY ? "Allow screen sharing when asked, then open the Duolingo game."
-            : "Share ‘Single app → Duolingo’ when asked.";
-    private static final String SHARE_HINT = WHOLE_SCREEN_ONLY ? "In the sharing dialog, tap ‘Start now’, then open the Duolingo game."
-            : "In the sharing dialog, select ‘Single app → Duolingo’.";
+    private String shareStep() { return getString(WHOLE_SCREEN_ONLY ? R.string.setup_share_step_whole : R.string.setup_share_step_app); }
+    private String shareHint() { return getString(WHOLE_SCREEN_ONLY ? R.string.setup_share_hint_whole : R.string.setup_share_hint_app); }
 
     private static final int REQUEST_CAPTURE = 40, REQUEST_NOTIFICATION = 41;
     private enum Pending { NONE, OVERLAY, TOUCH, NOTIFICATION }
     private final Handler handler = new Handler(Looper.getMainLooper());
     private TextView overlayStatus, touchStatus, notificationStatus, screenStatus, setupHint, progressLabel;
-    /** "Open ›" on each permission row that still needs the user, and the rows themselves. */
+    /** getString(R.string.setup_open) on each permission row that still needs the user, and the rows themselves. */
     private TextView overlayAction, touchAction, notificationAction, restrictedNote;
     private LinearLayout overlayRow, touchRow, notificationRow;
     private View progressFill;
@@ -49,9 +47,8 @@ public final class MainActivity extends Activity {
     private boolean touchRestartAsked;
     /** Allowed in Accessibility but not running this long: Android (or MIUI) has stopped it. */
     private static final long TOUCH_STALLED_MS = 6000;
-    private static final String TOUCH_RESTART = "Knightlingo Auto-play is on but Android stopped it. In Accessibility → "
-            + "Installed apps → Knightlingo Auto-play, turn it off, then on again. On Xiaomi, also allow Autostart for Knightlingo.";
-    private String hint = "Already granted permissions will be skipped automatically.";
+    /** The line under the setup button; set in onCreate, once resources can be read. */
+    private String hint = "";
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
             refreshStatus();
@@ -62,6 +59,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        hint = getString(R.string.setup_hint_start);
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setBackgroundColor(Ui.BG);
@@ -82,7 +80,7 @@ public final class MainActivity extends Activity {
         LinearLayout heading = new LinearLayout(this);
         heading.setOrientation(LinearLayout.HORIZONTAL);
         heading.setGravity(Gravity.CENTER_VERTICAL);
-        heading.addView(Ui.label(this, "Setup", Ui.BLUE), new LinearLayout.LayoutParams(0, -2, 1));
+        heading.addView(Ui.label(this, getString(R.string.setup_title), Ui.BLUE), new LinearLayout.LayoutParams(0, -2, 1));
         progressLabel = Ui.text(this, "", 13, Ui.MUTED, true);
         heading.addView(progressLabel);
         Ui.add(status, heading, 0);
@@ -110,8 +108,7 @@ public final class MainActivity extends Activity {
         notificationRow = permissionRow(notificationStatus, notificationAction, this::openNotificationSettings);
         Ui.add(status, overlayRow, 16);
         Ui.add(status, touchRow, 8);
-        restrictedNote = Ui.text(this, "Knightlingo Auto-play greyed out or blocked? Tap here, then ⋮ → Allow restricted settings, "
-                + "and try Accessibility again.", 12, Ui.MUTED, false);
+        restrictedNote = Ui.text(this, getString(R.string.setup_restricted_note), 12, Ui.MUTED, false);
         restrictedNote.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), 0);
         restrictedNote.setOnClickListener(view -> openAppInfo());
         Ui.add(status, restrictedNote, 4);
@@ -119,16 +116,16 @@ public final class MainActivity extends Activity {
         Ui.add(status, screenStatus, 14);
         Ui.add(content, status, 20);
 
-        startButton = Ui.button(this, "Prepare and connect", true);
+        startButton = Ui.button(this, getString(R.string.setup_prepare), true);
         startButton.setOnClickListener(view -> startSetup(true));
         Ui.add(content, startButton, 20);
         setupHint = Ui.text(this, hint, 14, Ui.MUTED, false);
         setupHint.setGravity(Gravity.CENTER_HORIZONTAL);
         Ui.add(content, setupHint, 10);
-        manualButton = Ui.button(this, "Connect Tip only", false);
+        manualButton = Ui.button(this, getString(R.string.setup_tip_only), false);
         manualButton.setOnClickListener(view -> startSetup(false));
         Ui.add(content, manualButton, 14);
-        Button stop = Ui.button(this, "Disconnect", false);
+        Button stop = Ui.button(this, getString(R.string.setup_disconnect), false);
         Ui.setStyle(stop, Ui.BG, Ui.LINE, Ui.LINE, Ui.RED);
         stop.setOnClickListener(view -> {
             preparing = false;
@@ -140,12 +137,12 @@ public final class MainActivity extends Activity {
         LinearLayout how = Ui.column(this);
         how.setPadding(Ui.dp(this, 18), Ui.dp(this, 16), Ui.dp(this, 18), Ui.dp(this, 20));
         how.setBackground(Ui.card(this));
-        Ui.add(how, Ui.label(this, "How it works", Ui.BLUE), 0);
+        Ui.add(how, Ui.label(this, getString(R.string.setup_how_title), Ui.BLUE), 0);
         String[] steps = {
-                SHARE_STEP,
-                "On the game screen, switch TIP and Auto-play on or off.",
-                "Stop Auto-play any time to play by hand.",
-                "Drag the panel to move it. Tap buttons briefly."};
+                shareStep(),
+                getString(R.string.setup_how_switch),
+                getString(R.string.setup_how_stop),
+                getString(R.string.setup_how_drag)};
         for (int i = 0; i < steps.length; i++) {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -163,35 +160,28 @@ public final class MainActivity extends Activity {
             Ui.add(how, row, 12);
         }
         Ui.add(content, how, 24);
-        TextView footer = Ui.text(this,
-                "Built for Oscar, friends and random games in portrait dark mode. "
-                        + "Auto-play waits on the result screen and resumes with the next game. "
-                        + "Screen sharing is approved each time.\n\n"
-                        + "Everything is processed on your phone. Images and video are never stored or sent.\n\n"
-                        + "Knightlingo is an independent app, not affiliated with Duolingo.",
-                13, Ui.MUTED, false);
+        TextView footer = Ui.text(this, getString(R.string.setup_footer), 13, Ui.MUTED, false);
         footer.setTypeface(Ui.weight(500));
         Ui.add(content, footer, 18);
         // Updates: the app has no internet permission, so it opens the latest release in the
         // browser, where its version can be compared with the one shown here.
-        Button updates = Ui.button(this, "Check for updates", false);
+        Button updates = Ui.button(this, getString(R.string.setup_check_updates), false);
         updates.setOnClickListener(view -> {
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(RELEASES)));
             } catch (android.content.ActivityNotFoundException error) {
-                android.widget.Toast.makeText(this, "No browser found. Visit " + RELEASES, android.widget.Toast.LENGTH_LONG).show();
+                android.widget.Toast.makeText(this, getString(R.string.toast_no_browser, RELEASES), android.widget.Toast.LENGTH_LONG).show();
             }
         });
         Ui.add(content, updates, 16);
-        TextView updateNote = Ui.text(this, "You have v" + versionName() + ". This opens the latest release on GitHub; "
-                + "Knightlingo itself never goes online.", 12, Ui.MUTED, false);
+        TextView updateNote = Ui.text(this, getString(R.string.setup_update_note, versionName()), 12, Ui.MUTED, false);
         updateNote.setGravity(Gravity.CENTER_HORIZONTAL);
         Ui.add(content, updateNote, 6);
         setContentView(scroll);
     }
 
     private TextView actionLabel() {
-        TextView action = Ui.text(this, "Open ›", 13, Ui.BLUE, true);
+        TextView action = Ui.text(this, getString(R.string.setup_open), 13, Ui.BLUE, true);
         action.setIncludeFontPadding(false);
         return action;
     }
@@ -209,7 +199,7 @@ public final class MainActivity extends Activity {
         return row;
     }
 
-    /** A row that needs the user gets an outline and "Open ›"; a ready one is plain and not tappable. */
+    /** A row that needs the user gets an outline and getString(R.string.setup_open); a ready one is plain and not tappable. */
     private void styleRow(LinearLayout row, TextView action, boolean needed) {
         GradientDrawable outline = Ui.background(Ui.BG, 12, this);
         outline.setStroke(Ui.dp(this, 1), needed ? Ui.BLUE : Ui.LINE);
@@ -233,25 +223,25 @@ public final class MainActivity extends Activity {
 
     private void openOverlaySettings() {
         openSettings(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())),
-                "Turn on ‘Display over other apps’ for Knightlingo.");
+                getString(R.string.toast_overlay));
     }
 
     /** Android opens only the Accessibility list, never one service in it: say where to look. */
     private void openAccessibilitySettings() {
         boolean stalled = ChessTouchService.enabled(this) && ChessTouchService.current() == null;
         openSettings(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), stalled
-                ? "Installed apps (or Downloaded apps) → Knightlingo Auto-play → turn it off, then on again."
-                : "Installed apps (or Downloaded apps) → Knightlingo Auto-play → turn it on.");
+                ? getString(R.string.toast_touch_restart)
+                : getString(R.string.toast_touch_on));
     }
 
     private void openNotificationSettings() {
         openSettings(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()),
-                "Allow notifications for Knightlingo.");
+                getString(R.string.toast_notifications));
     }
 
     private void openAppInfo() {
         openSettings(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())),
-                "Tap ⋮ (top right) → Allow restricted settings, then turn on Knightlingo Auto-play in Accessibility.");
+                getString(R.string.toast_restricted));
     }
 
     private String versionName() {
@@ -277,14 +267,14 @@ public final class MainActivity extends Activity {
         if (!preparing || !resumed || pending != Pending.NONE || captureRequested) return;
         if (!Settings.canDrawOverlays(this)) {
             pending = Pending.OVERLAY;
-            hint = "Enable ‘Display over other apps’ for Knightlingo, then return here to continue.";
+            hint = getString(R.string.hint_overlay);
             refreshStatus();
             startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
             return;
         }
         if (prepareTouch && !ChessTouchService.enabled(this)) {
             pending = Pending.TOUCH;
-            hint = "Go to Accessibility → Installed apps → Knightlingo Auto-play, enable it, then return here.";
+            hint = getString(R.string.hint_touch);
             refreshStatus();
             Toast.makeText(this, hint, Toast.LENGTH_LONG).show();
             startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
@@ -292,16 +282,16 @@ public final class MainActivity extends Activity {
         }
         if (prepareTouch && ChessTouchService.current() == null) {
             if (connectWaitAt == 0) connectWaitAt = SystemClock.elapsedRealtime();
-            hint = "Touch permission is granted. Waiting for the service to connect…";
+            hint = getString(R.string.hint_touch_waiting);
             if (SystemClock.elapsedRealtime() - connectWaitAt > TOUCH_STALLED_MS) {
                 // Still listed as allowed, but not running: only turning it off and on starts it again.
                 connectWaitAt = 0;
-                hint = TOUCH_RESTART;
+                hint = getString(R.string.setup_touch_restart);
                 if (touchRestartAsked) { preparing = false; refreshStatus(); return; }
                 touchRestartAsked = true;
                 pending = Pending.TOUCH;
                 refreshStatus();
-                openSettings(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), "Knightlingo Auto-play → turn it off, then on again.");
+                openSettings(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), getString(R.string.toast_touch_cycle));
                 return;
             }
             refreshStatus();
@@ -316,7 +306,7 @@ public final class MainActivity extends Activity {
         }
         preparing = false;
         captureRequested = true;
-        hint = SHARE_HINT;
+        hint = shareHint();
         Log.i("ChessTip", "SETUP_READY touch=" + prepareTouch);
         MediaProjectionManager manager = getSystemService(MediaProjectionManager.class);
         startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_CAPTURE);
@@ -332,7 +322,7 @@ public final class MainActivity extends Activity {
         if (request != REQUEST_CAPTURE) return;
         captureRequested = false;
         if (result != RESULT_OK || data == null) {
-            hint = "Screen connection cancelled. Use Connect to start again.";
+            hint = getString(R.string.hint_capture_cancelled);
             refreshStatus();
             return;
         }
@@ -350,14 +340,14 @@ public final class MainActivity extends Activity {
         if (!touch || connected) touchIdleSince = 0;
         else if (touchIdleSince == 0) touchIdleSince = SystemClock.elapsedRealtime();
         boolean stalled = touchIdleSince != 0 && SystemClock.elapsedRealtime() - touchIdleSince > TOUCH_STALLED_MS;
-        overlayStatus.setText(overlay ? "✓ Display over other apps · Ready" : "○ Display over other apps · Permission needed");
+        overlayStatus.setText(overlay ? getString(R.string.status_overlay_ready) : getString(R.string.status_overlay_needed));
         overlayStatus.setTextColor(overlay ? Ui.GREEN : Ui.TEXT);
-        touchStatus.setText(!touch ? "○ Auto-play touch · Permission needed" : connected ? "✓ Auto-play touch · Ready"
-                : stalled ? "! Auto-play touch · Not running, turn it off and on" : "◌ Auto-play touch · Allowed, connecting");
+        touchStatus.setText(!touch ? getString(R.string.status_touch_needed) : connected ? getString(R.string.status_touch_ready)
+                : stalled ? getString(R.string.status_touch_stalled) : getString(R.string.status_touch_connecting));
         touchStatus.setTextColor(touch && connected ? Ui.GREEN : Ui.TEXT);
         boolean notifications = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
         notificationStatus.setText(notifications
-                ? "✓ Status notifications · Allowed" : "○ Status notifications · Off (connection still available)");
+                ? getString(R.string.status_notifications_on) : getString(R.string.status_notifications_off));
         styleRow(overlayRow, overlayAction, !overlay);
         styleRow(touchRow, touchAction, !touch || stalled);
         styleRow(notificationRow, notificationAction, !notifications);
@@ -368,11 +358,11 @@ public final class MainActivity extends Activity {
         progressLabel.setText(ready + " / 3");
         progressLabel.setTextColor(ready == 3 ? Ui.GREEN : Ui.MUTED);
         screenStatus.setTextColor(TipService.running ? Ui.GREEN : Ui.MUTED);
-        screenStatus.setText(TipService.running ? "✓ Screen connected · " + TipService.coachStatus
-                : TipService.lastError != null ? TipService.lastError : "○ Duolingo screen sharing · Allow when connecting");
+        screenStatus.setText(TipService.running ? getString(R.string.status_screen_connected, TipService.coachStatus)
+                : TipService.lastError != null ? TipService.lastError : getString(R.string.status_screen_off));
         startButton.setEnabled(!preparing && !captureRequested && !TipService.running);
-        startButton.setText(TipService.running ? "Connected" : preparing ? "Preparing…"
-                : overlay && touch && connected ? "Connect to Duolingo" : "Prepare and connect");
+        startButton.setText(TipService.running ? getString(R.string.button_connected) : preparing ? getString(R.string.button_preparing)
+                : overlay && touch && connected ? getString(R.string.button_connect) : getString(R.string.setup_prepare));
         setupHint.setText(hint);
         manualButton.setVisibility(touch && connected ? View.GONE : View.VISIBLE);
         manualButton.setEnabled(!preparing && !captureRequested && !TipService.running);
@@ -386,7 +376,7 @@ public final class MainActivity extends Activity {
             pending = Pending.NONE;
             if (!allowed) {
                 preparing = false;
-                hint = "Permission is still needed. Use Connect to continue setup, or connect Tip only.";
+                hint = getString(R.string.hint_still_needed);
             }
         }
         Log.i("ChessTip", "SETUP_CHECK overlay=" + Settings.canDrawOverlays(this) + " touchEnabled="

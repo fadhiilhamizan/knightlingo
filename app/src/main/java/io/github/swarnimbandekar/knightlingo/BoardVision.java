@@ -93,13 +93,13 @@ final class BoardVision {
     private int previousWidth, previousHeight;
     private static final float[] PIECE_SCALES = {1f, 1.20f, 1.28f, 1.36f};
     /** {@code second}: the next best piece; {@code settled}: a colour tie the piece's outline decided. */
-    private record Match(char piece, double error, double margin, float scale, double normalError, char second, boolean settled) {
-        Match(char piece, double error, double margin, float scale, double normalError) { this(piece, error, margin, scale, normalError, '.', false); }
+    private record Match(char piece, double error, double margin, float scale, double normalError, char second, boolean settled, double shapeGap) {
+        Match(char piece, double error, double margin, float scale, double normalError) { this(piece, error, margin, scale, normalError, '.', false, 0); }
         /**
          * A close fit, or a slightly looser one that no other piece comes near: other renderers (the
          * web art in browsers, some phone scalers) draw the pieces a little differently.
          */
-        boolean confident() { return error <= .032 && margin >= .002 || error <= .045 && margin >= .012 || settled && error <= .045; }
+        boolean confident() { return error <= .032 && margin >= .002 || error <= .045 && margin >= .012 || settled && shapeGap >= SHAPE_SURE && error <= .045; }
         /**
          * A selected piece is drawn enlarged. Phone art matches its template closely (error < 0.02);
          * otherwise a much better fit at a larger scale is the evidence instead.
@@ -130,6 +130,12 @@ final class BoardVision {
     private static final double TIE_MARGIN = .002;
     /** How much better one outline must fit for it to settle a tie. */
     private static final double SHAPE_GAP = .005;
+    /**
+     * An outline win at least this clear makes the square certain. A thinner one still picks the piece,
+     * but leaves the square doubtful, so the tracker checks it against the legal moves (mid-game) or the
+     * kings and the second guess (cold start) instead of trusting a near coin-flip. Same as vision.js.
+     */
+    private static final double SHAPE_SURE = .02;
     /** Each piece's outline by lower-case letter, from the white template: both colours share their shape. */
     private final java.util.Map<Character, boolean[]> shapes = new java.util.HashMap<>();
 
@@ -582,18 +588,20 @@ final class BoardVision {
         }
         char piece = names[bestIndex], other = names[secondIndex];
         boolean settled = false;
+        double shapeGap = 0;
         // Two different pieces fit the colours almost equally well (a web piece drawn a little
         // differently from its template): the one whose outline fits the drawn shape better wins.
         if (second - best < TIE_MARGIN && Character.toLowerCase(piece) != Character.toLowerCase(other)) {
             boolean[] drawn = outline(normal, n);
             double mine = mismatch(drawn, shapes.get(Character.toLowerCase(piece)));
             double theirs = mismatch(drawn, shapes.get(Character.toLowerCase(other)));
-            if (Math.abs(mine - theirs) >= SHAPE_GAP) {
+            shapeGap = Math.abs(mine - theirs);
+            if (shapeGap >= SHAPE_GAP) {
                 settled = true;
                 if (theirs < mine) { char swap = piece; piece = other; other = swap; }
             }
         }
-        return new Match(piece, best, second - best, scales[bestIndex], normalError, other, settled);
+        return new Match(piece, best, second - best, scales[bestIndex], normalError, other, settled, shapeGap);
     }
 
     /** Which of a sample's n×n pixels differ from the square's background. */
@@ -657,7 +665,7 @@ final class BoardVision {
             if (error < bestError) { second = bestError; bestError = error; bestIndex = i; }
             else if (error < second) second = error;
         }
-        return new Match(names[bestIndex], bestError, second - bestError, 1f, bestError, '.', false);
+        return new Match(names[bestIndex], bestError, second - bestError, 1f, bestError, '.', false, 0);
     }
 
     private static int localBackground(Frame frame, float left, float top, float cell, int[] backgrounds, Selection excluded) {

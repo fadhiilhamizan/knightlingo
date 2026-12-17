@@ -97,7 +97,7 @@ Use Auto-play against Oscar or for practice. Using it in games against other peo
 
 ## Build from source
 
-**Android** (JDK 17, Android SDK 36):
+**Android** (JDK 17 or newer; CI and releases build with JDK 21, Android SDK 36):
 
 ```bash
 ./gradlew testDebugUnitTest assembleDebug

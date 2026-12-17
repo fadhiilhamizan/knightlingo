@@ -1,5 +1,6 @@
 // The Chrome counterpart of TipService.java: reads Duolingo's board canvas, tracks the game,
 // asks the engine for a move, draws the arrow and the dock, and plays moves when Auto-play is on.
+import { save, forget, storageFailed, storageFailure } from './store.js';
 import pieces from '../../app/src/main/assets/pieces.bin';
 import { BoardVision } from './vision.js';
 import { GameTracker } from './tracker.js';
@@ -9,7 +10,7 @@ import { createDock } from './dock.js';
 import { createArrow } from './arrow.js';
 import { createCoordinates } from './coords.js';
 import { createDebug, transparentShare } from './debug.js';
-import { createPixelReader, transparentFraction, uniformImage } from './pixels.js';
+import { createPixelReader, uniformImage } from './pixels.js';
 import { Chess } from 'chess.js';
 import { Review, findMoves, grade, negate, terminalScore, sanOf, lineOf, verdictCard, opponentBlock, formatScore, moveWords } from './coach.js';
 import { createReviewCard } from './review.js';
@@ -17,7 +18,9 @@ import { GameRecord } from './gamerecord.js';
 import { puzzleFrom, addPuzzles, practiceOrder, isAnswer, puzzleCard } from './puzzles.js';
 import { emptyStats, addGame, statsSummary } from './stats.js';
 import { claimTab } from './instance.js';
-import { BoardSource, cropAround } from './boardsource.js';
+import { cropAround } from './boardsource.js';
+import { createBoardPage } from './boardpage.js';
+import { tap } from './pagetap.js';
 import { reasonsFor, problemsWith, threatOf, looseSquares } from './reasons.js';
 import { createMarkers, markerDots } from './markers.js';
 import { opponentOptions, optionsCard, parsePick, OPTION_LINES } from './options.js';
@@ -32,6 +35,7 @@ const OPENINGS = parseOpenings(openingList);
 const OPENING_UNTIL_MOVE = 15;
 import { normalize, settingsCard } from './settings.js';
 import { hintStep, LAST_STEP } from './hint.js';
+import { lineAhead, lineRows, LINE_COLORS } from './hintline.js';
 import { ELO_MIN, ELO_MAX, parseTarget, direction, reached, autoGoalFor, userIdFromCookie, eloFrom, nextStep, goalLabel } from './elogoal.js';
 
 const TAG = '[ChessTip]';
@@ -48,9 +52,14 @@ try { sessionStorage.removeItem('chesstip.game'); } catch { /* storage blocked *
 const tracker = new GameTracker();
 const auto = new AutoPlay();
 const pixels = createPixelReader();
+/** The page and the canvas the board is on (see boardpage.js). */
+const { onChessPage, boardCanvas, source } = createBoardPage({ pixels, pieces, tag: TAG });
 /** Whether this browser returns canvas pixels unchanged (Firefox's fingerprinting protection may not). */
 const readback = pixels.selfTest();
-if (readback.error || readback.changedPixels) console.warn(TAG, 'CANVAS_READBACK_ALTERED', readback);
+/** Colour noise up to this much per channel (Chrome's ±1 rounding) is harmless to the templates. */
+const READBACK_TOLERANCE = 2;
+if (readback.error || readback.worstDifference > READBACK_TOLERANCE) console.warn(TAG, 'CANVAS_READBACK_ALTERED', readback);
+else if (readback.changedPixels) console.info(TAG, 'CANVAS_READBACK_ROUNDED', readback);
 
 let tipOn = false;
 /** Board coordinates (a–h, 1–8) are off until the player turns them on; the choice is kept. */
@@ -154,7 +163,7 @@ const dock = createDock({
     if (!expanded) expanded = true;
     render();
   },
-  onCoords: () => { coordsOn = !coordsOn; chrome.storage.local.set({ coordsOn }).catch(() => {}); render(); },
+  onCoords: () => { coordsOn = !coordsOn; save({ coordsOn }); render(); },
   onSettings: () => { settingsOpen = !settingsOpen; infoHistory.live(); expanded = true; render(); },
   onSetting: (key, value) => {
     if (key === 'pick-option') {
@@ -165,7 +174,7 @@ const dock = createDock({
       return;
     }
     settings = normalize({ ...settings, [key]: value });
-    chrome.storage.local.set({ settings }).catch(() => {});
+    save({ settings });
     applySettings();
     render();
   },
@@ -185,8 +194,8 @@ const reviewCard = createReviewCard({
   extras: () => ({ stats: statsSummary(stats), puzzles: puzzles.length }),
   onPractise: () => { startPractice(); render(); },
 });
-chrome.storage.local.get('learnOn').then((stored) => { learnOn = stored.learnOn === true; render(); }).catch(() => {});
-chrome.storage.local.get('coordsOn').then((stored) => { coordsOn = stored.coordsOn === true; render(); }).catch(() => {});
+chrome.storage.local.get('learnOn').then((stored) => { learnOn = stored.learnOn === true; render(); }).catch(storageFailed('get', 'learnOn'));
+chrome.storage.local.get('coordsOn').then((stored) => { coordsOn = stored.coordsOn === true; render(); }).catch(storageFailed('get', 'coordsOn'));
 chrome.storage.local.get(['settings', 'tourDone', 'folded', 'puzzles', 'stats']).then((stored) => {
   settings = normalize(stored.settings);
   if (Array.isArray(stored.puzzles)) puzzles = stored.puzzles;
@@ -195,7 +204,7 @@ chrome.storage.local.get(['settings', 'tourDone', 'folded', 'puzzles', 'stats'])
   if (!stored.tourDone) tourStep = 0;
   applySettings();
   render();
-}).catch(() => {});
+}).catch(storageFailed('get', 'settings'));
 
 /** Opens the puzzles from the player's mistakes in the dock. */
 function startPractice() {
@@ -221,7 +230,7 @@ function onPuzzleSquare(square) {
   if (isAnswer(puzzle, uci)) {
     practice.result = 'right';
     puzzles = puzzles.map((p) => (p.fen === puzzle.fen ? { ...p, solved: (p.solved || 0) + 1 } : p));
-    chrome.storage.local.set({ puzzles }).catch(() => {});
+    save({ puzzles });
   } else {
     practice.tries += 1;
     practice.result = 'wrong';
@@ -233,13 +242,13 @@ function countGame() {
   if (gameCounted || !review.moves.length) return;
   gameCounted = true;
   stats = addGame(stats, review.summary(), gameOpening ? gameOpening.name : null);
-  chrome.storage.local.set({ stats }).catch(() => {});
+  save({ stats });
 }
 
 /** Folds a kind of block to its title, or unfolds it; remembered. */
 function toggleFold(kind) {
   folded = { ...folded, [kind]: !folded[kind] };
-  chrome.storage.local.set({ folded }).catch(() => {});
+  save({ folded });
 }
 
 /** A block as shown: its title row, which folds it, and the rest unless folded. */
@@ -253,7 +262,7 @@ function foldable(kind, card) {
 // Alt+Shift+D and S belong to debug mode (debug.js).
 const SHORTCUTS = {
   KeyH: () => setTip(!tipOn), KeyA: () => toggleAuto(), KeyL: () => toggleLearn(), KeyR: () => toggleReview(),
-  KeyC: () => { coordsOn = !coordsOn; chrome.storage.local.set({ coordsOn }).catch(() => {}); },
+  KeyC: () => { coordsOn = !coordsOn; save({ coordsOn }); },
   KeyG: () => { settingsOpen = !settingsOpen; infoHistory.live(); expanded = true; },
   ArrowLeft: () => { infoHistory.back(); expanded = true; }, ArrowRight: () => { infoHistory.forward(); expanded = true; },
 };
@@ -302,7 +311,7 @@ chrome.storage.local.get('eloGoal').then((stored) => {
     applySettings();
     console.info(TAG, 'ELO_GOAL_RESUMED', JSON.stringify(eloGoal));
   }
-}).catch(() => {});
+}).catch(storageFailed('get', 'eloGoal'));
 
 // Firefox runs a content script's fetch as the extension; content.fetch is the page's own.
 // eslint-disable-next-line no-undef
@@ -334,7 +343,7 @@ async function startEloGoal(typed) {
   const way = direction(elo, target);
   if (!way) { eloCard = { error: `Your Elo is already ${elo}.` }; render(); return; }
   eloGoal = { target, direction: way, games: 0, startElo: elo };
-  chrome.storage.local.set({ eloGoal }).catch(() => {});
+  save({ eloGoal });
   eloCard = null;
   goalNote = '';
   applySettings();
@@ -346,7 +355,7 @@ function stopEloGoal(note) {
   if (!eloGoal) return;
   console.info(TAG, 'ELO_GOAL_STOPPED', note, 'elo=' + eloNow);
   eloGoal = null;
-  chrome.storage.local.remove('eloGoal').catch(() => {});
+  forget('eloGoal');
   goalNote = note;
   applySettings();
   if (auto.enabled()) auto.pause(note);
@@ -392,7 +401,7 @@ function runEloGoal() {
         const button = document.querySelector('[data-test="chess-match-play-button"]');
         if (!eloGoal || !button || !/oscar/i.test(button.textContent)) return;
         eloGoal.games += 1;
-        chrome.storage.local.set({ eloGoal }).catch(() => {});
+        save({ eloGoal });
         console.info(TAG, 'ELO_GOAL_GAME', eloGoal.games, 'elo=' + elo, 'goal=' + autoGoalFor(eloGoal));
         goalBusyUntil = performance.now() + 6000;
         button.click();
@@ -440,7 +449,7 @@ const ACTIONS = {
   'puzzle-close': () => { practice = null; },
   'tour-next': () => { tourStep = Math.min(TOUR.length - 1, tourStep + 1); },
   'tour-back': () => { tourStep = Math.max(0, tourStep - 1); },
-  'tour-done': () => { tourStep = -1; chrome.storage.local.set({ tourDone: true }).catch(() => {}); },
+  'tour-done': () => { tourStep = -1; save({ tourDone: true }); },
   'hint-more': () => { if (hintState.fen === observedFen) hintState.step = Math.min(LAST_STEP, hintState.step + 1); },
   'elo-open': () => { settingsOpen = false; eloCard = { error: '' }; expanded = true; fetchElo(true); },
   'elo-close': () => { eloCard = null; },
@@ -479,53 +488,6 @@ const debug = createDebug({
     content: { reliable, coachStatus, issue, observedFen, tipOn, autoOn: auto.enabled(), learnOn, gradedMoves: review.moves.length, pendingGrades: jobs.length },
   }),
 });
-
-// Matches against the computer and against friends live under /chess, but a level played against
-// Oscar runs inside the course path on another URL. There, trust the page only once a real board
-// is seen on it, and only while that board's canvas is still there.
-let boardPath = null;
-
-function onChessPage() {
-  if (location.pathname.startsWith('/chess')) return true;
-  boardCanvas();
-  if (!source.verified()) return false;
-  if (boardPath !== location.pathname) { boardPath = location.pathname; console.info(TAG, 'BOARD_PAGE', boardPath); }
-  return true;
-}
-
-/** Reads a whole canvas with a vision of its own, so searching never disturbs the tracked board. */
-const scout = new BoardVision(pieces.buffer.slice(pieces.byteOffset, pieces.byteOffset + pieces.byteLength));
-function showsBoard(canvas) {
-  try {
-    const image = pixels.read(canvas);
-    const d = image.data, width = image.width;
-    return !!scout.read({ width, height: image.height, rgb: (x, y) => { const i = (y * width + x) * 4; return (d[i] << 16) | (d[i + 1] << 8) | d[i + 2]; } });
-  } catch {
-    return false;
-  }
-}
-
-/** True when a canvas currently holds (almost) no drawn pixels; probes the middle, where the board is. */
-function blankCanvas(canvas) {
-  try {
-    const side = Math.min(48, canvas.width, canvas.height);
-    const image = pixels.read(canvas, (canvas.width - side) >> 1, (canvas.height - side) >> 1, side, side);
-    return transparentFraction(image) > 0.95;
-  } catch {
-    return false; // unreadable: let readBoard report it
-  }
-}
-
-/**
- * The canvas the board is drawn on. Its shape and size depend on the window (a PvP match also
- * stacks an empty canvas and wide overlays on it, and a character can be drawn bigger than the
- * board), so the canvas is chosen by finding a board in it: see boardsource.js.
- */
-const source = new BoardSource(showsBoard, blankCanvas);
-function boardCanvas() {
-  const entries = [...document.querySelectorAll('canvas')].map((canvas) => ({ canvas, rect: canvas.getBoundingClientRect() }));
-  return source.pick(entries, performance.now());
-}
 
 /** Once the board is found, only its part of the canvas is read: a 4K or ultrawide canvas is huge. */
 let crop = null;
@@ -646,7 +608,8 @@ function onNewPosition(previous, fen) {
   for (const move of moves) {
     const opponent = move.color !== mine;
     // Auto-play's own moves are Stockfish's, not the player's: only the opponent's are graded.
-    if (!opponent && (auto.enabled() || autoSent.has(move.before.split(' ').slice(0, 4).join(' ') + ' ' + move.uci))) { autoPlayed++; if (new Chess(move.after).isGameOver()) gameOver = true; continue; }
+    // Settings → Grade Auto moves grades them anyway.
+    if (!opponent && !settings.gradeAuto && (auto.enabled() || autoSent.has(move.before.split(' ').slice(0, 4).join(' ') + ' ' + move.uci))) { autoPlayed++; if (new Chess(move.after).isGameOver()) gameOver = true; continue; }
     const [, , , , , number] = move.before.split(' ');
     const ended = new Chess(move.after).isGameOver();
     jobs.push({ ...move, opponent, moveLabel: `${number}${move.color === 'w' ? '.' : '…'}`, terminal: ended });
@@ -712,7 +675,7 @@ function gradeJobs() {
     const puzzle = puzzleFrom(entry);
     if (puzzle) {
       puzzles = addPuzzles(puzzles, [puzzle]);
-      chrome.storage.local.set({ puzzles }).catch(() => {});
+      save({ puzzles });
     }
     console.info(TAG, job.opponent ? 'GRADED_OPPONENT' : 'GRADED', job.san, graded.kind, 'best=' + entry.bestSan, 'drop=' + graded.drop.toFixed(3));
   }
@@ -732,7 +695,7 @@ function finishIfReady() {
 
 function toggleLearn() {
   learnOn = !learnOn;
-  chrome.storage.local.set({ learnOn }).catch(() => {});
+  save({ learnOn });
   console.info(TAG, learnOn ? 'LEARN_ON' : 'LEARN_OFF');
   pump();
   render();
@@ -862,35 +825,6 @@ function position() {
 }
 
 /**
- * Firefox runs content scripts behind Xray wrappers: an event built from the script's own
- * constructors can reach the page with fields it cannot read. There, the page's constructors and
- * cloneInto() build page-native events; Chrome uses the script's constructors directly.
- */
-const pageWindow = typeof window.wrappedJSObject === 'object' && typeof cloneInto === 'function' ? window.wrappedJSObject : null;
-function pageEvent(type, kind, init) {
-  if (!pageWindow) return new (kind === 'pointer' ? PointerEvent : MouseEvent)(type, { ...init, view: window });
-  const Ctor = kind === 'pointer' ? pageWindow.PointerEvent : pageWindow.MouseEvent;
-  // No 'view' here: cloneInto cannot copy a window object and would throw, cancelling every tap.
-  return new Ctor(type, cloneInto(init, pageWindow));
-}
-
-/** Synthesizes the pointer sequence of a real tap on the board canvas. */
-function tap(canvas, x, y) {
-  const base = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, screenX: x, screenY: y };
-  const pointer = { ...base, pointerId: 1, pointerType: 'mouse', isPrimary: true, width: 1, height: 1 };
-  const send = (type, kind, init) => canvas.dispatchEvent(pageEvent(type, kind, init));
-  send('pointerover', 'pointer', pointer);
-  send('pointerenter', 'pointer', { ...pointer, bubbles: false });
-  send('mousemove', 'mouse', base);
-  send('pointermove', 'pointer', pointer);
-  send('pointerdown', 'pointer', { ...pointer, button: 0, buttons: 1, pressure: 0.5 });
-  send('mousedown', 'mouse', { ...base, button: 0, buttons: 1 });
-  send('pointerup', 'pointer', { ...pointer, button: 0, buttons: 0 });
-  send('mouseup', 'mouse', { ...base, button: 0, buttons: 0 });
-  send('click', 'mouse', { ...base, button: 0, buttons: 0 });
-}
-
-/**
  * Picks the promotion piece Auto-play's move asks for. Duolingo's choices are looked for among the
  * page's elements (as the Android app does through accessibility); if none are found and the
  * piece is a queen, the promotion square is tapped once, which picks the queen on boards that
@@ -993,7 +927,8 @@ function render() {
     settingsOn: settingsOpen, textSize: settings.textSize });
   // A step-by-step hint's first step rings only the piece to move.
   const step = ready ? currentHintStep(analysis) : null;
-  arrow.update(ready ? { board, tip: step && !step.showArrow ? { ...analysis.tip, fromOnly: true } : analysis.tip } : null);
+  arrow.update(ready ? { board, tip: step && !step.showArrow ? { ...analysis.tip, fromOnly: true } : analysis.tip,
+    line: step ? null : hintLine(analysis) } : null);
   // a–h and 1–8 on the board, which Duolingo leaves out, so the squares named in hints can be found.
   const boardInView = labelBoard && now - labelSeenAt < LABEL_HOLD_MS && dock.rect();
   coordinates.update(coordsOn && boardInView ? labelBoard : null);
@@ -1139,6 +1074,8 @@ function withDebug(view, now) {
   ];
   if (stats.plainColor) rows.push(['Plain', stats.plainColor]);
   if (stats.lastError) rows.push(['Error', stats.lastError]);
+  const storage = storageFailure();
+  if (storage) rows.push(['Storage', `${storage.action} ${storage.keys} failed: ${storage.message}`]);
   if (captureNote && (now - captureNote.at < 8000 || captureNote.text.startsWith('Capture failed'))) rows.push(['Capture', captureNote.text]);
   return { ...view, card: { ...(view.card || {}), debug: rows } };
 }
@@ -1168,6 +1105,13 @@ function currentHintStep(analysis) {
   return hintStep(observedFen, analysis.result.move, hintState.step);
 }
 
+/** Settings → Arrows ahead: the best line from the position on screen, numbered move by move. */
+function hintLine(analysis) {
+  if (!analysis || !analysis.result || settings.hintArrows <= 1) return [];
+  return memo('line', observedFen + '|' + settings.hintArrows + '|' + analysis.result.variation,
+    () => lineAhead(observedFen, analysis.result.variation, settings.hintArrows));
+}
+
 function tipCard(analysis) {
   const step = currentHintStep(analysis);
   if (step) {
@@ -1177,10 +1121,16 @@ function tipCard(analysis) {
   const { result, tip } = analysis;
   const rows = [];
   if (result.score) rows.push(['Eval', formatScore(result.score)]);
-  const line = lineOf(observedFen, result.variation, 4);
-  if (line) rows.push(['Line', line]);
+  const ahead = hintLine(analysis);
+  if (ahead.length > 1) rows.push(...lineRows(ahead));
+  else {
+    const line = lineOf(observedFen, result.variation, 4);
+    if (line) rows.push(['Line', line]);
+  }
   const why = tip.reasons && tip.reasons.length ? tip.reasons.map((reason) => '• ' + reason).join('\n') : tip.feature;
-  return { caption: 'Best move · follow the arrow', title: `${tip.glyphTitle.split(' ')[0]} ${moveWords(observedFen, result.move)}`,
+  return { caption: ahead.length > 1 ? 'Best line · follow the arrows 1, 2, 3…' : 'Best move · follow the arrow',
+    title: `${tip.glyphTitle.split(' ')[0]} ${moveWords(observedFen, result.move)}`,
+    legend: ahead.length > 1 ? [['Your moves', LINE_COLORS.mine], ['Opponent’s best replies', LINE_COLORS.theirs]] : undefined,
     note: threatLine() + 'Why:\n' + why, rows };
 }
 

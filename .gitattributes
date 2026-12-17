@@ -1,0 +1,17 @@
+# Text files are stored with LF and checked out with LF on every platform, so diffs on Windows
+# carry no CRLF warnings. Windows batch files keep CRLF, which cmd.exe expects.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary assets: never converted or diffed as text.
+*.png binary
+*.jpg binary
+*.webp binary
+*.gz binary
+*.bin binary
+*.so binary
+*.jar binary
+*.wasm binary
+*.zip binary
+*.apk binary

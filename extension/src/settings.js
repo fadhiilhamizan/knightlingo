@@ -6,6 +6,8 @@
 export const SETTINGS = {
   hintLevel: { label: 'Hint', help: 'Step by step: first which piece, then where, then the whole move.',
     choices: [['full', 'Whole move'], ['steps', 'Step by step']], fallback: 'full' },
+  hintArrows: { label: 'Arrows ahead', help: 'How many moves the hint draws, numbered in order: 1 is your best move only; more add the opponent’s best reply (red, dashed), your next move (green), and so on.',
+    choices: [[1, '1'], [2, '2'], [3, '3'], [4, '4'], [6, '6']], fallback: 1 },
   engineMs: { label: 'Thinking time', help: 'Longer is stronger but slower.',
     choices: [[500, '0.5 s'], [1000, '1 s'], [2000, '2 s'], [3000, '3 s']], fallback: 1000 },
   optionLines: { label: 'Their options', help: 'How many of the opponent’s moves Hint lists while they think.',
@@ -18,6 +20,8 @@ export const SETTINGS = {
     choices: [[false, 'Off'], [true, 'On']], fallback: false },
   autoGoal: { label: 'Auto goal', help: 'Lose gives the game away on purpose (hangs pieces until mated), to bring your rating down.',
     choices: [['win', 'Win'], ['lose', 'Lose']], fallback: 'win' },
+  gradeAuto: { label: 'Grade Auto moves', help: 'Off: the review grades only the moves you play yourself. On: Auto-play’s moves are graded too, as if you had played them.',
+    choices: [[false, 'Off'], [true, 'On']], fallback: false },
   autoDelayMs: { label: 'Auto pause', help: 'Wait before Auto-play moves.',
     choices: [[0, 'None'], [1000, '1 s'], [2000, '2 s'], [4000, '4 s']], fallback: 0 },
   historySize: { label: 'History', help: 'How many earlier cards ‹ › keeps.',

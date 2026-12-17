@@ -4,6 +4,8 @@
 // (one file per capture keeps Chrome's download prompts to a minimum).
 // Nothing is uploaded: files go straight to the local Downloads folder.
 
+import { save, storageFailed } from './store.js';
+
 const TAG = '[Knightlingo:debug]';
 const LOG_SIZE = 300;
 const AUTO_GAP_MS = 8000;
@@ -70,11 +72,11 @@ export function createDebug(hooks) {
     enabled = stored.debug === true;
     if (enabled) console.info(TAG, 'debug mode on · Alt+Shift+S captures a frame');
     hooks.onChange(enabled);
-  }).catch(() => {});
+  }).catch(storageFailed('get', 'debug'));
 
   function setEnabled(value) {
     enabled = value;
-    chrome.storage.local.set({ debug: value }).catch(() => {});
+    save({ debug: value });
     console.info(TAG, value ? 'debug mode on · Alt+Shift+S captures a frame' : 'debug mode off');
     hooks.onChange(value);
   }

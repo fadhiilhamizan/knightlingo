@@ -386,7 +386,8 @@ final class GameTracker {
                 candidate.setSideToMove(candidate.getSideToMove().flip());
                 boolean illegal = candidate.isKingAttacked();
                 candidate.setSideToMove(candidate.getSideToMove().flip());
-                if (!illegal && !candidate.legalMoves().isEmpty()) legal.add(candidate);
+                // A finished game (checkmate or stalemate) has no moves left but is still a real position.
+                if (!illegal && (!candidate.legalMoves().isEmpty() || candidate.isMated() || candidate.isStaleMate())) legal.add(candidate);
             } catch (RuntimeException ignored) { /* not a legal position with this side to move */ }
         }
         if (legal.size() == 1 || (!legal.isEmpty() && preferMine && moved == '.')) return legal.get(0);
