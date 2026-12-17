@@ -35,6 +35,21 @@ final class Ui {
     static final int BLUE_LIP = Color.parseColor("#1899d6");
     static final int YELLOW = Color.parseColor("#ffc800");
     static final int RED = Color.parseColor("#ff4b4b");
+    /**
+     * The colours of moves on the board and the small boards, set by Settings → Colours (as
+     * extension/src/palette.js): Duolingo's green and red, or colour-blind safe blue and orange-red.
+     */
+    static int moveMine = GREEN, moveCapture = YELLOW, moveTheirs = RED, dotMine = RED, dotTheirs = YELLOW;
+
+    static void palette(String name) {
+        boolean safe = "colourblind".equals(name);
+        moveMine = safe ? Color.parseColor("#56b4e9") : GREEN;
+        moveCapture = safe ? Color.parseColor("#f0e442") : YELLOW;
+        moveTheirs = safe ? Color.parseColor("#d55e00") : RED;
+        dotMine = moveTheirs;
+        dotTheirs = moveCapture;
+    }
+
     /** Learn mode, as in the extension's dock. */
     static final int PURPLE = Color.parseColor("#ce82ff");
 

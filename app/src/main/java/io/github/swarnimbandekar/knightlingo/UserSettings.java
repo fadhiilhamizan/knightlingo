@@ -40,6 +40,10 @@ final class UserSettings {
         define("gradeAuto", "Grade Auto moves", "Off: the review grades only the moves you play yourself. On: Auto-play’s moves are graded too, as if you had played them.", "false",
                 "false", "Off", "true", "On");
         define("autoDelayMs", "Auto pause", "Wait before Auto-play moves.", "0", "0", "None", "1000", "1 s", "2000", "2 s", "4000", "4 s");
+        define("evalBar", "Eval bar", "A bar above the board with Stockfish's view of the game: more white, better for White.", "false",
+                "false", "Off", "true", "On");
+        define("palette", "Colours", "Colour-blind safe: blue, orange and yellow arrows and dots in place of green and red.", "standard",
+                "standard", "Standard", "colourblind", "Colour-blind safe");
         define("historySize", "History", "How many earlier cards ‹ › keeps.", "10", "5", "5", "10", "10", "20", "20");
         define("textSize", "Text size", "", "100", "90", "Small", "100", "Normal", "115", "Large", "130", "Larger");
     }
@@ -83,16 +87,25 @@ final class UserSettings {
 
     /** The settings card; with puzzles saved, a button to practise them. */
     CoachCards.Card card(int puzzleCount) {
+        return card(puzzleCount > 0 ? "🧩 Practise your mistakes (" + puzzleCount + ")" : null);
+    }
+
+    /** The settings card; {@code practise} labels the practice button (null: no puzzles yet). */
+    CoachCards.Card card(String practise) {
         List<CoachCards.Control> controls = new ArrayList<>();
         for (Setting setting : ALL.values()) {
             List<CoachCards.Option> choices = new ArrayList<>();
             for (Choice choice : setting.choices()) choices.add(new CoachCards.Option(choice.value(), choice.label(), choice.value().equals(values.get(setting.key()))));
             controls.add(new CoachCards.Control(setting.key(), setting.label(), setting.help(), choices));
         }
-        return new CoachCards.Card("Settings", null, null, null, null, null, List.of(), List.of(), controls,
-                puzzleCount > 0
-                        ? List.of(new CoachCards.Action("practise", "🧩 Practise your mistakes (" + puzzleCount + ")", false),
-                                new CoachCards.Action("tour", "Show the tour again", false), new CoachCards.Action("close-settings", "Done", true))
-                        : List.of(new CoachCards.Action("tour", "Show the tour again", false), new CoachCards.Action("close-settings", "Done", true)));
+        List<CoachCards.Action> actions = new ArrayList<>();
+        if (practise != null) actions.add(new CoachCards.Action("practise", practise, false));
+        actions.add(new CoachCards.Action("trainer-open", "📖 Opening trainer", false));
+        actions.add(new CoachCards.Action("elo-open", "🎯 Elo goal", false));
+        actions.add(new CoachCards.Action("capture", "📷 Save a debug capture", false));
+        actions.add(new CoachCards.Action("tour", "Show the tour again", false));
+        actions.add(new CoachCards.Action("close-settings", "Done", true));
+        return new CoachCards.Card("Settings", null, null, null, "Export and import your data from the Knightlingo app screen, while the coach is stopped.",
+                null, List.of(), List.of(), controls, actions);
     }
 }

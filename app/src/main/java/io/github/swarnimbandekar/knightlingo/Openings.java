@@ -17,6 +17,9 @@ final class Openings {
     record Opening(String name, String moves, String idea) {}
 
     private final Map<String, Opening> table = new HashMap<>();
+    /** Every opening in the file's order, for the opening trainer. */
+    private final java.util.List<Opening> all = new java.util.ArrayList<>();
+    java.util.List<Opening> all() { return all; }
     /** Names of lines that could not be played (logged by the caller). */
     final java.util.List<String> skipped = new java.util.ArrayList<>();
 
@@ -35,7 +38,9 @@ final class Openings {
                 moves.loadFromSan(parts[1]);
                 Board board = new Board();
                 for (var move : moves) board.doMove(move);
-                table.put(key(board.getFen()), new Opening(parts[0], parts[1], parts[2]));
+                Opening opening = new Opening(parts[0], parts[1], parts[2]);
+                table.put(key(board.getFen()), opening);
+                all.add(opening);
             } catch (RuntimeException error) {
                 skipped.add(parts[0]);
             }

@@ -144,6 +144,54 @@ public final class ChessTouchService extends AccessibilityService {
         return options.size() == 4 && target != null && target.performAction(AccessibilityNodeInfo.ACTION_CLICK);
     }
 
+    /** Whether Duolingo's chess match screen is in front (the Elo goal's "in a game"). */
+    boolean inMatch() { return interactive() && ChessScreens.match(activity); }
+
+    /** The visible texts of Duolingo's screen in reading order, for the Elo goal; empty when Duolingo is not in front. */
+    java.util.List<EloGoal.Text> screenTexts() {
+        java.util.List<EloGoal.Text> texts = new java.util.ArrayList<>();
+        AccessibilityNodeInfo root = root();
+        if (root == null) return texts;
+        java.util.ArrayDeque<AccessibilityNodeInfo> stack = new java.util.ArrayDeque<>();
+        stack.push(root);
+        int visited = 0;
+        while (!stack.isEmpty() && visited++ < 2500) {
+            AccessibilityNodeInfo node = stack.pop();
+            CharSequence text = node.getText() != null ? node.getText() : node.getContentDescription();
+            if (text != null && text.length() > 0 && node.isVisibleToUser()) texts.add(new EloGoal.Text(text.toString(), clickTarget(node) != null));
+            for (int i = node.getChildCount() - 1; i >= 0; i--) if (node.getChild(i) != null) stack.push(node.getChild(i));
+        }
+        return texts;
+    }
+
+    /** Taps the first visible text {@code wanted} accepts (or its clickable parent); false when none. */
+    boolean clickText(java.util.function.Predicate<String> wanted) {
+        AccessibilityNodeInfo root = root();
+        if (root == null) return false;
+        java.util.ArrayDeque<AccessibilityNodeInfo> stack = new java.util.ArrayDeque<>();
+        stack.push(root);
+        int visited = 0;
+        while (!stack.isEmpty() && visited++ < 2500) {
+            AccessibilityNodeInfo node = stack.pop();
+            CharSequence text = node.getText() != null ? node.getText() : node.getContentDescription();
+            if (text != null && node.isVisibleToUser() && wanted.test(text.toString())) {
+                AccessibilityNodeInfo target = clickTarget(node);
+                if (target != null && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    Log.i("ChessTip", "ELO_GOAL_TAP " + text);
+                    return true;
+                }
+            }
+            for (int i = node.getChildCount() - 1; i >= 0; i--) if (node.getChild(i) != null) stack.push(node.getChild(i));
+        }
+        return false;
+    }
+
+    private static AccessibilityNodeInfo clickTarget(AccessibilityNodeInfo node) {
+        AccessibilityNodeInfo target = node;
+        for (int depth = 0; depth < 3 && target != null && !target.isClickable(); depth++) target = target.getParent();
+        return target != null && target.isClickable() && target.isEnabled() ? target : null;
+    }
+
     @Override public void onInterrupt() { Log.i("ChessTip", "TOUCH_SERVICE_INTERRUPTED"); }
     @Override public void onDestroy() {
         if (instance == this) instance = null;

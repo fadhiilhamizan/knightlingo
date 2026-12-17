@@ -1,5 +1,7 @@
 // Background work both browsers share: debug downloads, re-injecting the content script after an
-// update, and the toolbar button. Each browser's background entry imports this and adds the engine.
+// update, the opt-in update check, and the toolbar button. Each browser's background entry imports this and adds the engine.
+
+import { RELEASES_API, releaseFrom } from './update.js';
 
 /**
  * Firefox refuses data: URLs in downloads.download, so its background page (which has a DOM) turns
@@ -45,4 +47,15 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
 
 chrome.action.onClicked.addListener((tab) => {
   if (tab.id != null) chrome.tabs.sendMessage(tab.id, { type: 'toggle-dock' }).catch(() => {});
+});
+
+// Settings → Check for updates (off by default): the content script asks at most once a day. The
+// request is a plain GET of the public releases API, with no cookies and nothing about the player.
+chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (message.type !== 'check-update') return false;
+  fetch(RELEASES_API, { credentials: 'omit', cache: 'no-store', headers: { Accept: 'application/vnd.github+json' } })
+    .then((response) => (response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`))))
+    .then((json) => respond({ release: releaseFrom(json), current: chrome.runtime.getManifest().version }))
+    .catch((error) => respond({ error: String(error && error.message || error) }));
+  return true;
 });

@@ -112,7 +112,7 @@ final class Coach {
     }
 
     /** The legal move a UCI string names in this position, or null. */
-    private static Move parse(Board board, String uci) {
+    static Move parse(Board board, String uci) {
         if (uci == null || uci.length() < 4) return null;
         try {
             Move move = new Move(uci, board.getSideToMove());
@@ -285,7 +285,7 @@ final class Coach {
             for (Entry move : moves) { counts.merge(move.kind(), 1, Integer::sum); sum += move.accuracy(); }
             Double accuracy = moves.isEmpty() ? null : sum / moves.size();
             List<Entry> worst = moves.stream().filter(m -> m.kind().slip())
-                    .sorted(Comparator.comparingDouble(Entry::drop).reversed()).limit(5).collect(Collectors.toUnmodifiableList());
+                    .sorted(Comparator.comparingDouble(Entry::drop).reversed()).limit(5).collect(Collectors.collectingAndThen(Collectors.toList(), java.util.Collections::unmodifiableList));
             return new Summary(moves.size(), accuracy, counts, worst);
         }
     }

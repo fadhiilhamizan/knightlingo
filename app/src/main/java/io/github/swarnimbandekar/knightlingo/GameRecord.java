@@ -81,6 +81,12 @@ final class GameRecord {
         scores.put(key(fen), fen.split(" ")[1].equals("w") ? score : Coach.negate(score));
     }
 
+    /** The score kept for a position, from White's side, or null. */
+    StockfishEngine.Score whiteScore(String fen) { return scores.get(key(fen)); }
+
+    /** Stores a score already from White's side (a game read back from storage). */
+    void setWhiteScore(String fen, StockfishEngine.Score score) { if (score != null) scores.put(key(fen), score); }
+
     /** The moves that led to a position, for the engine to see repetitions. */
     record Line(String start, List<String> moves) {}
 
@@ -143,11 +149,16 @@ final class GameRecord {
         return tags + "\n\n" + (movetext() + " " + result).trim() + "\n";
     }
 
+    /** URL-encodes as UTF-8 (the Charset overload needs Android 13). */
+    private static String encode(String text) {
+        try { return URLEncoder.encode(text, StandardCharsets.UTF_8.name()); } catch (java.io.UnsupportedEncodingException impossible) { throw new IllegalStateException(impossible); }
+    }
+
     /** A Lichess analysis board with this game, or (when it starts mid-game) with its last position. */
     String lichessUrl() {
         if (start == null) return "https://lichess.org/analysis";
         if (key(start).equals(key(START)) && !moves.isEmpty()) {
-            return "https://lichess.org/analysis/pgn/" + URLEncoder.encode(movetext(), StandardCharsets.UTF_8).replace("+", "_");
+            return "https://lichess.org/analysis/pgn/" + encode(movetext()).replace("+", "_");
         }
         return "https://lichess.org/analysis/standard/" + last().replace(' ', '_');
     }

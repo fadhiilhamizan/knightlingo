@@ -1,10 +1,12 @@
 // Stats across games (#13), kept in the browser's storage: games graded, average accuracy, how
 // the moves split over the grades, the openings played and the last games' accuracy for a trend.
 // app/.../Stats.java is the same.
+import { topTheme } from './themes.js';
+
 export const RECENT = 20;
 
 export function emptyStats() {
-  return { games: 0, moves: 0, accuracySum: 0, counts: { best: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0 }, openings: {}, recent: [] };
+  return { games: 0, moves: 0, accuracySum: 0, counts: { best: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0 }, openings: {}, recent: [], themes: {} };
 }
 
 /** The stats with one more game: its review summary and opening name (or null). */
@@ -36,6 +38,8 @@ export function statsSummary(stats) {
     trend,
     perGame: Math.round((slips / stats.games) * 10) / 10,
     favourite: favourite ? favourite[0] : null,
+    /** The slip that came back most often (themes.js), or null. */
+    theme: topTheme(stats.themes),
     recent: stats.recent.slice(0, 10).map((g) => g.accuracy).reverse(),
   };
 }

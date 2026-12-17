@@ -30,13 +30,33 @@ final class Practice {
         return stats;
     }
 
-    /** Takes new mistakes as puzzles, and a finished game into the stats. True when a game was counted. */
+    /** The last games, newest first, as GameHistory keeps them. */
+    List<org.json.JSONObject> games() {
+        if (games == null) games = GameHistory.decode(store.getString("games", ""));
+        return games;
+    }
+    private List<org.json.JSONObject> games;
+
+    /**
+     * Takes new mistakes as puzzles (and their kind of slip into the stats), a finished game into the
+     * stats, and a game that ended into the list of past games. True when a game was counted.
+     */
     boolean save(LearnSession session, String opening) {
         List<Puzzles.Puzzle> fresh = new ArrayList<>();
-        for (Coach.Entry mistake : session.takeMistakes()) fresh.add(Puzzles.from(mistake, System.currentTimeMillis()));
+        List<Coach.Entry> mistakes = session.takeMistakes();
+        for (Coach.Entry mistake : mistakes) fresh.add(Puzzles.from(mistake, System.currentTimeMillis()));
         if (!fresh.isEmpty()) {
             puzzles = Puzzles.add(puzzles(), fresh, Puzzles.LIMIT);
-            store.edit().putString("puzzles", Puzzles.encode(puzzles)).apply();
+            for (Coach.Entry mistake : mistakes) if (Puzzles.from(mistake, 0) != null) stats().addTheme(Themes.of(mistake));
+            store.edit().putString("puzzles", Puzzles.encode(puzzles)).putString("stats", stats().encode()).apply();
+        }
+        LearnSession.Finished ended = session.takeGameToArchive();
+        if (ended != null) {
+            org.json.JSONObject entry = GameHistory.archive(ended, opening, System.currentTimeMillis());
+            if (entry != null) {
+                games = GameHistory.add(games(), entry, GameHistory.LIMIT);
+                store.edit().putString("games", GameHistory.encode(games)).apply();
+            }
         }
         Coach.Summary game = session.takeGameToCount();
         if (game == null) return false;
@@ -50,7 +70,7 @@ final class Practice {
     /** Starts practising; false when there is nothing to practise. */
     boolean start() {
         if (puzzles().isEmpty()) return false;
-        order = Puzzles.practiceOrder(puzzles());
+        order = new ArrayList<>(Puzzles.practiceOrder(puzzles(), System.currentTimeMillis()));
         index = 0;
         reset();
         return true;
@@ -61,7 +81,7 @@ final class Practice {
     /** Handles a puzzle button or a board tap ("square:e4"); false for any other action. */
     boolean handle(String id) {
         switch (id) {
-            case "puzzle-show" -> { if (order != null) result = "shown"; }
+            case "puzzle-show" -> { if (order != null && !"right".equals(result)) { result = "shown"; practised("failed"); } }
             case "puzzle-next" -> { if (order != null && index < order.size() - 1) { index++; reset(); } }
             case "puzzle-close" -> order = null;
             default -> {
@@ -83,15 +103,25 @@ final class Practice {
         if (uci == null) return;
         if (Puzzles.isAnswer(puzzle, uci)) {
             result = "right";
-            List<Puzzles.Puzzle> updated = new ArrayList<>();
-            for (Puzzles.Puzzle p : puzzles()) updated.add(p.fen().equals(puzzle.fen()) ? p.solvedOnce() : p);
-            puzzles = updated;
-            store.edit().putString("puzzles", Puzzles.encode(puzzles)).apply();
+            practised(tries == 0 ? "clean" : "helped");
         } else {
             tries++;
             result = "wrong";
         }
     }
+
+    /** Spaced repetition: stores how the puzzle went and when it comes back. */
+    private void practised(String outcome) {
+        Puzzles.Puzzle next = order.get(index).reviewed(outcome, System.currentTimeMillis());
+        order.set(index, next);
+        List<Puzzles.Puzzle> updated = new ArrayList<>();
+        for (Puzzles.Puzzle p : puzzles()) updated.add(p.fen().equals(next.fen()) ? next : p);
+        puzzles = updated;
+        store.edit().putString("puzzles", Puzzles.encode(puzzles)).apply();
+    }
+
+    /** Replaces the stored data after an import (MainActivity), so this running copy sees it. */
+    void reload() { puzzles = null; stats = null; games = null; order = null; }
 
     /** The puzzle card for the dock, or null when not practising. */
     CoachCards.Card card() {

@@ -174,6 +174,7 @@ public final class TipService extends Service {
     private final Runnable autoLoop = new Runnable() {
         @Override public void run() {
             if (!running || releasing) return;
+            runEloGoal();
             runAuto();
             showCurrentTip();
             main.postDelayed(this, auto.enabled() ? 100 : 250);
@@ -221,7 +222,7 @@ public final class TipService extends Service {
             fail("Display-over-other-apps permission is required. Allow it in the app and try again.", null);
             return START_NOT_STICKY;
         }
-        Intent captureData = intent.getParcelableExtra(RESULT_DATA, Intent.class);
+        Intent captureData = android.os.Build.VERSION.SDK_INT >= 33 ? intent.getParcelableExtra(RESULT_DATA, Intent.class) : legacyExtra(intent);
         if (captureData == null) {
             fail("Please restart the screen connection.", null);
             return START_NOT_STICKY;
@@ -239,6 +240,7 @@ public final class TipService extends Service {
             learnOn = getSharedPreferences("settings", MODE_PRIVATE).getBoolean("learnOn", false);
             coordsOn = getSharedPreferences("settings", MODE_PRIVATE).getBoolean("coordsOn", false);
             settings = UserSettings.load(getSharedPreferences("settings", MODE_PRIVATE));
+            loadEloGoal();
             applySettings();
             android.content.SharedPreferences stored = getSharedPreferences("settings", MODE_PRIVATE);
             tourStep = stored.getBoolean("tourDone", false) ? -1 : 0;
@@ -442,6 +444,7 @@ public final class TipService extends Service {
             boardReads++;
             observation = vision.read(frame);
             readMillis = SystemClock.elapsedRealtime() - readStarted;
+            if (captureRequested) { captureRequested = false; writeDebugCapture(frame, observation); }
             failedReadMillis = observation == null ? readMillis : 0;
             if (observation != null) {
                 if (fullDisplay) {
@@ -696,11 +699,24 @@ public final class TipService extends Service {
         List<CoachCards.Card> showing = earlier != null ? withPicks(earlier.cards) : cards;
         foldLabel.setVisibility(showing.isEmpty() ? View.GONE : View.VISIBLE);
         foldLabel.setText(expanded ? "▾" : "▸");
-        if (settingsOpen) showing = List.of(settings.card(practice().puzzles().size()));
+        if (settingsOpen) {
+            CoachCards.Card card = settings.card(practice().puzzles().isEmpty() ? null : Puzzles.practiseLabel(practice().puzzles(), System.currentTimeMillis()));
+            if (!captureNote.isEmpty()) card = new CoachCards.Card(card.caption(), null, null, null, captureNote, null, List.of(), List.of(), card.controls(), card.actions());
+            showing = List.of(card);
+        }
+        if (trainer.active() && trainer.card() != null) showing = List.of(trainer.card());
+        if (eloPicker != null) showing = List.of(eloCard());
+        else if (eloGoal != null && !settingsOpen) {
+            List<CoachCards.Card> withGoal = new java.util.ArrayList<>();
+            withGoal.add(new CoachCards.Card("Elo goal", null, null, eloGoal.label(eloNow), eloNote.isEmpty() ? null : eloNote, null, List.of(), List.of(),
+                    List.of(), List.of(new CoachCards.Action("elo-stop", "Stop the goal", false))));
+            withGoal.addAll(showing);
+            showing = withGoal;
+        }
         if (practice().active()) showing = List.of(practice().card());
         if (tourStep >= 0) showing = List.of(Tour.card(tourStep));
         if (cardArea != null) {
-            cardArea.showNav(expanded && !settingsOpen && !practice().active() && tourStep < 0 ? history.nav() : null);
+            cardArea.showNav(expanded && !settingsOpen && !practice().active() && !trainer.active() && tourStep < 0 ? history.nav() : null);
             fitCard();
             cardArea.showCards(expanded ? showing : List.of());
         }
@@ -728,6 +744,17 @@ public final class TipService extends Service {
         if (!squares.isEmpty()) ensureArrow();
         if (arrow != null) arrow.dots(squares.isEmpty() ? List.of() : BoardLabels.dots(dotBoard.left(), dotBoard.top(), dotBoard.size(), observedWhiteBottom, squares, mine));
         dotsShown = squares.isEmpty() || arrow == null ? null : new DotsShown(dotBoard.left(), dotBoard.top(), dotBoard.size(), observedWhiteBottom, squares);
+        // Settings → Eval bar: Stockfish's view of the game above the board, held while the next position is searched.
+        LearnSession.Analysis scored = session.analysis(observedFen);
+        if (scored != null && scored.result() != null && scored.result().score() != null) lastScored = scored;
+        BoardVision.Observation evalBoard = settings.on("evalBar") && boardInView && capturedVisible && !wholeScreenDetected && reliable
+                && lastScored != null ? observedBoard : null;
+        if (evalBoard != null) ensureArrow();
+        if (arrow != null) {
+            StockfishEngine.Score white = evalBoard == null ? null : lastScored.fen().split(" ")[1].equals("w")
+                    ? lastScored.result().score() : Coach.negate(lastScored.result().score());
+            arrow.evalBar(evalBoard, evalBoard == null ? null : ArrowView.whiteShare(white), evalBoard == null ? null : ArrowView.evalWords(white));
+        }
         ArrowGuard.Shown drawn = null;
         if (ready && !(fullDisplay && arrowSuppressed)) {
             ensureArrow();
@@ -841,7 +868,11 @@ public final class TipService extends Service {
     }
 
     private void toggleAuto() {
-        if (auto.enabled()) { pauseAuto("Auto-play stopped · You can play manually"); return; }
+        if (auto.enabled()) {
+            if (eloGoal != null) stopEloGoal("Elo goal stopped with Auto.");
+            pauseAuto("Auto-play stopped · You can play manually");
+            return;
+        }
         auto.start(SystemClock.elapsedRealtime());
         panelStatus.reset();
         autoPlaying = true;
@@ -1045,6 +1076,9 @@ public final class TipService extends Service {
                 this::onCardEnlarged, this::keepCardEnlarged);
         reviewSheet = new ReviewSheet(this, windows, this::dockRect, () -> practice().stats().summary(), () -> practice().puzzles().size(),
                 () -> { startPractice(); showCurrentTip(); });
+        reviewSheet.extras(() -> Puzzles.practiseLabel(practice().puzzles(), System.currentTimeMillis()),
+                () -> { List<String> lines = new java.util.ArrayList<>(); for (org.json.JSONObject game : practice().games()) lines.add(GameHistory.line(game)); return lines; },
+                this::openPastGame);
 
         dockWindow = new DockWindow(this, windows, panel, width, this::updateProbe);
         toggle.setOnClickListener(view -> setTip(!tipOn));
@@ -1072,9 +1106,10 @@ public final class TipService extends Service {
 
     /** Puts settings that live in other objects into effect. */
     private void applySettings() {
+        Ui.palette(settings.get("palette"));
         history.setLimit(settings.number("historySize"));
         auto.delay = settings.number("autoDelayMs");
-        auto.lose = "lose".equals(settings.get("autoGoal"));
+        auto.lose = eloGoal != null ? eloGoal.losing() : "lose".equals(settings.get("autoGoal"));
         session.gradeAuto = "true".equals(settings.get("gradeAuto"));
         engineMs = settings.number("engineMs");
         optionLines = settings.number("optionLines");
@@ -1099,14 +1134,31 @@ public final class TipService extends Service {
         }
         @Override public void onAction(String id) {
             switch (id) {
-                case "close-settings" -> { settingsOpen = false; styleGearChip(); }
+                case "close-settings" -> { settingsOpen = false; captureNote = ""; styleGearChip(); }
                 case "tour" -> { settingsOpen = false; styleGearChip(); tourStep = 0; expanded = true; }
                 case "tour-next" -> tourStep = Math.min(Tour.PAGES.size() - 1, tourStep + 1);
                 case "tour-back" -> tourStep = Math.max(0, tourStep - 1);
                 case "tour-done" -> { tourStep = -1; getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("tourDone", true).apply(); }
                 case "practise" -> startPractice();
+                case "trainer-open" -> {
+                    settingsOpen = false;
+                    styleGearChip();
+                    if (practice().active()) practice().handle("puzzle-close");
+                    trainer.open(notes.openings(), practice().stats().openings);
+                    expanded = true;
+                }
+                case "capture" -> saveDebugCapture();
+                case "elo-open" -> { settingsOpen = false; styleGearChip(); eloNote = ""; eloPicker = eloNow != null ? eloNow : 500; readEloNow(); expanded = true; }
+                case "elo-down100" -> { if (eloPicker != null) eloPicker = EloGoal.clamp(eloPicker - 100); }
+                case "elo-down10" -> { if (eloPicker != null) eloPicker = EloGoal.clamp(eloPicker - 10); }
+                case "elo-up10" -> { if (eloPicker != null) eloPicker = EloGoal.clamp(eloPicker + 10); }
+                case "elo-up100" -> { if (eloPicker != null) eloPicker = EloGoal.clamp(eloPicker + 100); }
+                case "elo-start" -> startEloGoal();
+                case "elo-stop" -> stopEloGoal("Elo goal stopped.");
+                case "elo-close" -> eloPicker = null;
                 case "hint-more" -> { if (java.util.Objects.equals(hintFen, observedFen)) hintStep = Math.min(HintSteps.LAST, hintStep + 1); }
                 default -> {
+                    if (trainer.handle(id)) break;
                     if (practice().handle(id)) break;
                     if (id.startsWith("fold:")) {
                         String kind = id.substring(5);
@@ -1123,6 +1175,8 @@ public final class TipService extends Service {
     };
     /** More card buttons, added by the features that show them. */
     private final java.util.Map<String, Runnable> cardActions = new java.util.HashMap<>();
+    /** The last position with an engine score, for the eval bar. */
+    private LearnSession.Analysis lastScored;
 
     /** Puzzles from mistakes and the stats across games, and the puzzle being practised. */
     private Practice practice;
@@ -1133,9 +1187,15 @@ public final class TipService extends Service {
         return practice;
     }
 
+    @SuppressWarnings("deprecation")
+    private static Intent legacyExtra(Intent intent) { return intent.getParcelableExtra(RESULT_DATA); }
+
     private Openings loadOpenings() {
         try (java.io.InputStream in = getAssets().open("openings.tsv")) {
-            Openings loaded = new Openings(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[16384];
+            for (int n; (n = in.read(buffer)) > 0; ) bytes.write(buffer, 0, n);
+            Openings loaded = new Openings(bytes.toString("UTF-8"));
             for (String name : loaded.skipped) Log.w(TAG, "OPENING_BAD_LINE " + name);
             return loaded;
         } catch (java.io.IOException error) {
@@ -1144,7 +1204,171 @@ public final class TipService extends Service {
         }
     }
 
+    // ---- Elo goal (EloGoal) --------------------------------------------------------------------
+
+    /** The running goal (stored, so it survives a restart), the rating last read, and the open picker's target. */
+    private EloGoal eloGoal;
+    private Integer eloNow, eloPicker;
+    private String eloNote = "";
+    private long eloBusyUntil;
+    private int eloUnread;
+
+    private void loadEloGoal() {
+        eloGoal = EloGoal.decode(getSharedPreferences("settings", MODE_PRIVATE).getString("eloGoal", ""));
+        if (eloGoal != null) Log.i(TAG, "ELO_GOAL_RESUMED " + eloGoal.encode());
+    }
+
+    private void saveEloGoal() {
+        getSharedPreferences("settings", MODE_PRIVATE).edit().putString("eloGoal", eloGoal == null ? "" : eloGoal.encode()).apply();
+    }
+
+    /** Reads the rating from Duolingo's screen, if it shows one. */
+    private Integer readEloNow() {
+        ChessTouchService touch = ChessTouchService.current();
+        Integer elo = touch == null ? null : EloGoal.eloFrom(touch.screenTexts());
+        if (elo != null) eloNow = elo;
+        return elo;
+    }
+
+    private void startEloGoal() {
+        if (eloPicker == null) return;
+        if (ChessTouchService.current() == null) { eloNote = "Turn on Knightlingo's accessibility service first: the goal taps Duolingo's buttons."; return; }
+        Integer elo = readEloNow();
+        if (elo == null) { eloNote = "Could not read your Elo. Open Duolingo's chess home (with Play and your rating), then Start."; return; }
+        String way = EloGoal.direction(elo, eloPicker);
+        if (way == null) { eloNote = "Your Elo is already " + elo + "."; return; }
+        eloGoal = new EloGoal(eloPicker, way, 0, elo);
+        saveEloGoal();
+        eloPicker = null;
+        eloNote = "";
+        eloUnread = 0;
+        applySettings();
+        Log.i(TAG, "ELO_GOAL_STARTED " + eloGoal.encode());
+    }
+
+    private void stopEloGoal(String note) {
+        if (eloGoal == null) return;
+        Log.i(TAG, "ELO_GOAL_STOPPED " + note + " elo=" + eloNow);
+        eloGoal = null;
+        saveEloGoal();
+        applySettings();
+        if (auto.enabled()) pauseAuto(note);
+        eloNote = note;
+        eloPicker = eloNow != null ? eloNow : 500;
+        expanded = true;
+    }
+
+    /** One step of the goal on whatever screen Duolingo shows. Runs from the auto loop. */
+    private void runEloGoal() {
+        if (eloGoal == null) return;
+        long now = SystemClock.elapsedRealtime();
+        if (now < eloBusyUntil) return;
+        ChessTouchService touch = ChessTouchService.current();
+        if (touch == null) { eloNote = "Waiting for Knightlingo's accessibility service."; return; }
+        boolean inMatch = touch.inMatch();
+        if (inMatch && (observedTerminal || auto.waitingForNextGame() || session.gameOver())) {
+            // The game ended: Continue through Duolingo's result screens.
+            if (touch.clickText(EloGoal::isContinue)) eloBusyUntil = now + 1500;
+            return;
+        }
+        List<EloGoal.Text> texts = inMatch ? List.of() : touch.screenTexts();
+        switch (EloGoal.next(inMatch, texts)) {
+            case CONTINUE -> { if (touch.clickText(EloGoal::isContinue)) eloBusyUntil = now + 1500; }
+            case PLAY -> {
+                auto.lose = eloGoal.losing();
+                if (!auto.enabled()) { toggleAuto(); Log.i(TAG, "AUTO_STARTED elo-goal " + (auto.lose ? "lose" : "win")); }
+                eloNote = "";
+            }
+            case CHECK_ELO -> {
+                eloBusyUntil = now + 2500;
+                Integer elo = EloGoal.eloFrom(texts);
+                if (elo == null) {
+                    // Without the rating the goal cannot know when to stop: give up after a few looks.
+                    if (++eloUnread >= 4) stopEloGoal("Stopped: Knightlingo could not read your Elo on Duolingo's chess home.");
+                    else eloNote = "Looking for your Elo on the screen…";
+                    return;
+                }
+                eloUnread = 0;
+                eloNow = elo;
+                if (eloGoal.reached(elo)) {
+                    stopEloGoal("Target reached: Elo " + elo + " after " + eloGoal.games + (eloGoal.games == 1 ? " game." : " games."));
+                    return;
+                }
+                touch.clickText(EloGoal::isOscar);
+                main.postDelayed(() -> {
+                    ChessTouchService again = ChessTouchService.current();
+                    if (eloGoal == null || again == null) return;
+                    if (again.clickText(EloGoal::isPlay)) {
+                        eloGoal.games++;
+                        saveEloGoal();
+                        Log.i(TAG, "ELO_GOAL_GAME " + eloGoal.games + " elo=" + eloNow + " goal=" + (eloGoal.losing() ? "lose" : "win"));
+                        eloBusyUntil = SystemClock.elapsedRealtime() + 6000;
+                    }
+                }, 700);
+            }
+            case WAIT -> eloNote = "Open Duolingo's chess home; the goal goes on from there.";
+        }
+    }
+
+    /** The goal's picker: the rating, a target set with buttons, Start. */
+    private CoachCards.Card eloCard() {
+        String elo = eloNow == null ? "not read yet" : String.valueOf(eloNow);
+        String note = (eloNote.isEmpty() ? "" : eloNote + "\n\n")
+                + "Plays Oscar again and again with Auto until your Elo reaches the target: losing on purpose to go down, winning to go up. "
+                + "Each game moves your Elo by about 10–25. Start it on Duolingo's chess home, where your rating shows. "
+                + "It reads the rating from the screen and taps Duolingo's buttons, so it may stop if Duolingo's screens change.";
+        return new CoachCards.Card("Elo goal", null, null, "Your Elo: " + elo + " · target " + eloPicker, note, null, List.of(), List.of(), List.of(),
+                List.of(new CoachCards.Action("elo-down100", "−100", false), new CoachCards.Action("elo-down10", "−10", false),
+                        new CoachCards.Action("elo-up10", "+10", false), new CoachCards.Action("elo-up100", "+100", false),
+                        new CoachCards.Action("elo-start", "Start", true), new CoachCards.Action("elo-close", "Close", false)));
+    }
+
+    /** Settings → Save a debug capture: the next frame read is saved (on the capture thread). */
+    private volatile boolean captureRequested;
+    private String captureNote = "";
+
+    private void saveDebugCapture() {
+        captureRequested = true;
+        captureNote = "Saving the next frame…";
+        Log.i(TAG, "DEBUG_CAPTURE requested");
+    }
+
+    private void writeDebugCapture(BoardVision.Frame frame, BoardVision.Observation observation) {
+        long when = System.currentTimeMillis();
+        String note;
+        try {
+            android.graphics.Bitmap image = DebugCapture.crop(frame, observation);
+            String version;
+            try { version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (android.content.pm.PackageManager.NameNotFoundException e) { version = "?"; }
+            org.json.JSONObject report = DebugCapture.report(image, observation, vision.lastIssue, tracker.whiteBottom(), tracker.sideSource,
+                    tracker.lastEvent, observedFen, version, when);
+            String name = DebugCapture.save(getContentResolver(), image, report, when);
+            image.recycle();
+            note = "📷 Saved " + name + " (and its .png) in Downloads/knightlingo-captures.";
+            Log.i(TAG, "DEBUG_CAPTURE saved " + name);
+        } catch (java.io.IOException | org.json.JSONException | RuntimeException error) {
+            note = "Could not save the capture: " + error.getMessage();
+            Log.w(TAG, "DEBUG_CAPTURE_FAILED", error);
+        }
+        String shown = note;
+        main.post(() -> { captureNote = shown; showCurrentTip(); });
+    }
+
+    /** Opens a past game in the review, with its replay. */
+    private void openPastGame(int index) {
+        List<org.json.JSONObject> games = practice().games();
+        if (index < 0 || index >= games.size() || reviewSheet == null) return;
+        LearnSession.Finished game = GameHistory.restore(games.get(index));
+        if (game == null) return;
+        String day = new java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.getDefault()).format(new java.util.Date(games.get(index).optLong("when")));
+        reviewSheet.show(game, !"*".equals(games.get(index).optString("result", "*")), "Game of " + day);
+    }
+
+    /** Settings → Opening trainer: play a named opening's moves on the dock's board. */
+    private final OpeningTrainer trainer = new OpeningTrainer();
+
     private void startPractice() {
+        trainer.close();
         if (!practice().start()) return;
         settingsOpen = false;
         styleGearChip();
@@ -1281,7 +1505,8 @@ public final class TipService extends Service {
                     PixelFormat.TRANSLUCENT);
             params.gravity = Gravity.TOP | Gravity.LEFT;
             params.alpha = .7f;
-            params.alpha = Math.min(params.alpha, getSystemService(InputManager.class).getMaximumObscuringOpacityForTouch());
+            // Android 12 and later let touches through an overlay only below this opacity.
+            if (android.os.Build.VERSION.SDK_INT >= 31) params.alpha = Math.min(params.alpha, getSystemService(InputManager.class).getMaximumObscuringOpacityForTouch());
             try {
                 windows.addView(arrow, params);
             } catch (RuntimeException error) {

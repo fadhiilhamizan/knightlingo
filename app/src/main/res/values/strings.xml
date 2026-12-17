@@ -53,4 +53,12 @@
     <string name="notification_title">Knightlingo · Chess coach</string>
     <string name="notification_text">Receiving screen · Long-press the Tip button to stop</string>
     <string name="notification_stop">Stop</string>
+    <string name="setup_export">Export data</string>
+    <string name="setup_import">Import data</string>
+    <string name="setup_data_note">Settings, puzzles, stats and past games in one file. The browser extension reads it too.</string>
+    <string name="toast_exported">Exported your Knightlingo data.</string>
+    <string name="toast_export_failed">Could not export: %1$s</string>
+    <string name="toast_import_failed">Could not import: %1$s</string>
+    <string name="toast_import_stop_first">Stop the coach first (notification → Stop), then import.</string>
+    <string name="toast_import_too_big">This file is too big to be a Knightlingo backup.</string>
 </resources>

@@ -15,7 +15,14 @@ import { Chess } from 'chess.js';
 import { Review, findMoves, grade, negate, terminalScore, sanOf, lineOf, verdictCard, opponentBlock, formatScore, moveWords } from './coach.js';
 import { createReviewCard } from './review.js';
 import { GameRecord } from './gamerecord.js';
-import { puzzleFrom, addPuzzles, practiceOrder, isAnswer, puzzleCard } from './puzzles.js';
+import { puzzleFrom, addPuzzles, practiceOrder, isAnswer, puzzleCard, reviewed, practiseLabel } from './puzzles.js';
+import { mistakeTheme, addTheme } from './themes.js';
+import { archive, addToHistory, restore, historyLine, resultAt } from './games.js';
+import { trainerChoices, startTraining, trainerSquare, trainerReveal, trainerCard, choiceCard } from './trainer.js';
+import { createEvalBar } from './evalbar.js';
+import { applyPalette } from './palette.js';
+import { makeBackup, backupName, readBackup, downloadText, pickText } from './backup.js';
+import { checkDue, compareVersions, RELEASES_PAGE } from './update.js';
 import { emptyStats, addGame, statsSummary } from './stats.js';
 import { claimTab } from './instance.js';
 import { cropAround } from './boardsource.js';
@@ -125,6 +132,15 @@ let stats = emptyStats();
 let gameCounted = false;
 /** The puzzle being practised: {list, index, selected, tries, result}, or null. */
 let practice = null;
+/** The last games, newest first, for the review's list of past games (games.js); stored. */
+let games = [];
+/** The opening trainer: {choices} while picking, {state} while training, or null (trainer.js). */
+let trainer = null;
+/** A newer release found by the update check: {version, url, current}, or null; and whether it was put off. */
+let updateFound = null;
+let updateLater = false;
+/** A short note after an export or import, shown on the settings card. */
+let dataNote = '';
 let gameOver = false;
 let reviewShown = false;
 let lastError = null;
@@ -164,7 +180,7 @@ const dock = createDock({
     render();
   },
   onCoords: () => { coordsOn = !coordsOn; save({ coordsOn }); render(); },
-  onSettings: () => { settingsOpen = !settingsOpen; infoHistory.live(); expanded = true; render(); },
+  onSettings: () => { settingsOpen = !settingsOpen; dataNote = ''; infoHistory.live(); expanded = true; render(); },
   onSetting: (key, value) => {
     if (key === 'pick-option') {
       const { index, fen } = parsePick(value);
@@ -180,7 +196,8 @@ const dock = createDock({
   },
   onAction: (id, values = {}) => {
     const action = ACTIONS[id] || (id.startsWith('fold:') ? () => toggleFold(id.slice(5))
-      : id.startsWith('square:') ? () => onPuzzleSquare(id.slice(7)) : null);
+      : id.startsWith('trainer-pick:') ? () => pickOpening(Number(id.slice(13)))
+      : id.startsWith('square:') ? () => onBoardSquare(id.slice(7)) : null);
     if (action) { action(values); render(); }
   },
   onCapture: () => debug.capture('manual'),
@@ -189,16 +206,20 @@ const dock = createDock({
 const arrow = createArrow();
 const coordinates = createCoordinates();
 const markers = createMarkers();
+const evalBar = createEvalBar();
 const reviewCard = createReviewCard({
   anchor: () => dock.rect(),
-  extras: () => ({ stats: statsSummary(stats), puzzles: puzzles.length }),
+  extras: () => ({ stats: statsSummary(stats), puzzles: puzzles.length, practise: practiseLabel(puzzles), games: games.map(historyLine) }),
   onPractise: () => { startPractice(); render(); },
+  onOpenGame: (index) => openPastGame(index),
 });
 chrome.storage.local.get('learnOn').then((stored) => { learnOn = stored.learnOn === true; render(); }).catch(storageFailed('get', 'learnOn'));
 chrome.storage.local.get('coordsOn').then((stored) => { coordsOn = stored.coordsOn === true; render(); }).catch(storageFailed('get', 'coordsOn'));
-chrome.storage.local.get(['settings', 'tourDone', 'folded', 'puzzles', 'stats']).then((stored) => {
+chrome.storage.local.get(['settings', 'tourDone', 'folded', 'puzzles', 'stats', 'games', 'updateFound']).then((stored) => {
   settings = normalize(stored.settings);
   if (Array.isArray(stored.puzzles)) puzzles = stored.puzzles;
+  if (Array.isArray(stored.games)) games = stored.games;
+  if (stored.updateFound && compareVersions(stored.updateFound.version, chrome.runtime.getManifest().version) > 0) updateFound = stored.updateFound;
   if (stored.stats && typeof stored.stats === 'object') stats = { ...emptyStats(), ...stored.stats };
   folded = stored.folded && typeof stored.folded === 'object' ? stored.folded : {};
   if (!stored.tourDone) tourStep = 0;
@@ -212,7 +233,17 @@ function startPractice() {
   settingsOpen = false;
   reviewCard.hide();
   expanded = true;
+  trainer = null;
   practice = { list: practiceOrder(puzzles), index: 0, selected: null, tries: 0, result: null };
+}
+
+/** Spaced repetition: stores how a practised puzzle went and when it comes back (puzzles.js). */
+function notePractised(outcome) {
+  const puzzle = practice.list[practice.index];
+  const next = reviewed(puzzle, outcome);
+  practice.list[practice.index] = next;
+  puzzles = puzzles.map((p) => (p.fen === puzzle.fen ? { ...p, solved: next.solved, streak: next.streak, due: next.due } : p));
+  save({ puzzles });
 }
 
 /** A click on the puzzle board: pick a piece of the side to move, then the square it goes to. */
@@ -229,8 +260,7 @@ function onPuzzleSquare(square) {
   practice.selected = null;
   if (isAnswer(puzzle, uci)) {
     practice.result = 'right';
-    puzzles = puzzles.map((p) => (p.fen === puzzle.fen ? { ...p, solved: (p.solved || 0) + 1 } : p));
-    save({ puzzles });
+    notePractised(practice.tries ? 'helped' : 'clean');
   } else {
     practice.tries += 1;
     practice.result = 'wrong';
@@ -281,9 +311,92 @@ window.addEventListener('keydown', onShortcut, true);
 
 /** Puts settings that live in other objects into effect. */
 function applySettings() {
+  applyPalette(settings.palette);
+  checkForUpdate();
   infoHistory.setLimit(settings.historySize);
   auto.delay = settings.autoDelayMs;
   auto.goal = eloGoal ? autoGoalFor(eloGoal) : settings.autoGoal;
+}
+
+// ---- Past games, opening trainer, data, updates ---------------------------------------------------
+
+/** Keeps this game in the list of past games (games.js), once it has moves. */
+function archiveGame() {
+  const positions = record.positions();
+  const entry = archive({ record, graded: gradedMoves(), opening: gameOpening ? gameOpening.name : null,
+    result: positions.length ? resultAt(positions[positions.length - 1]) : '*', autoPlayed, whiteBottom: tracker.whiteBottom });
+  if (!entry) return;
+  games = addToHistory(games, entry);
+  save({ games });
+}
+
+/** Opens a past game in the review, with its replay. */
+function openPastGame(index) {
+  const entry = games[index];
+  const shown = entry && restore(entry);
+  if (!shown) return;
+  const day = new Date(entry.when).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  reviewCard.show(shown.mine, entry.result !== '*', shown.opponent, `Game of ${day}`, shown.game, shown.graded);
+}
+
+/** The trainer's choice of opening, by its place in the list. */
+function pickOpening(index) {
+  const opening = trainer && trainer.choices && trainer.choices[index];
+  if (opening) trainer = { ...trainer, state: startTraining(opening) };
+}
+
+/** A click on a dock board: the puzzle or the opening trainer, whichever is open. */
+function onBoardSquare(square) {
+  if (trainer && trainer.state) trainer = { ...trainer, state: trainerSquare(trainer.state, square) };
+  else onPuzzleSquare(square);
+}
+
+function withDataNote(card) {
+  return dataNote ? { ...card, note: dataNote } : card;
+}
+
+/** Settings → Export data: one JSON file in Downloads (backup.js). */
+function exportData() {
+  const when = Date.now();
+  downloadText(backupName(when), makeBackup({ settings, puzzles, stats, games, version: chrome.runtime.getManifest().version, when }));
+  dataNote = `Exported ${puzzles.length} puzzles, ${stats.games} games of stats and ${games.length} past games.`;
+}
+
+/** Settings → Import data: settings and stats replaced, puzzles and games added. */
+function importData() {
+  pickText((text) => {
+    if (text === null) { dataNote = 'Could not read that file.'; render(); return; }
+    try {
+      const data = readBackup(text);
+      if (data.settings) settings = normalize({ ...settings, ...data.settings });
+      if (data.stats) stats = { ...emptyStats(), ...data.stats };
+      if (data.puzzles) puzzles = addPuzzles(puzzles, data.puzzles);
+      if (data.games) for (const game of data.games.slice().reverse()) games = addToHistory(games, game);
+      save({ settings, stats, puzzles, games });
+      applySettings();
+      dataNote = `Imported: ${data.settings ? 'settings, ' : ''}${data.stats ? 'stats, ' : ''}${(data.puzzles || []).length} puzzles and ${(data.games || []).length} past games.`;
+    } catch (error) {
+      dataNote = error.message;
+    }
+    render();
+  });
+}
+
+/** Settings → Check for updates: asks the background at most once a day (update.js). */
+function checkForUpdate() {
+  if (!settings.updateCheck) return;
+  chrome.storage.local.get('updateCheckedAt').then(({ updateCheckedAt }) => {
+    if (!checkDue(updateCheckedAt)) return;
+    save({ updateCheckedAt: Date.now() });
+    return chrome.runtime.sendMessage({ type: 'check-update' }).then((answer) => {
+      if (!answer || answer.error || !answer.release) { if (answer && answer.error) console.info(TAG, 'UPDATE_CHECK_FAILED', answer.error); return; }
+      const newer = compareVersions(answer.release.version, answer.current) > 0;
+      console.info(TAG, 'UPDATE_CHECK', answer.release.version, newer ? 'newer' : 'up to date');
+      updateFound = newer ? { ...answer.release, current: answer.current } : null;
+      save({ updateFound });
+      render();
+    });
+  }).catch(storageFailed('get', 'updateCheckedAt'));
 }
 
 // ---- Elo goal ------------------------------------------------------------------------------------
@@ -444,13 +557,22 @@ const ACTIONS = {
   'close-settings': () => { settingsOpen = false; },
   tour: () => { settingsOpen = false; tourStep = 0; expanded = true; },
   practise: () => startPractice(),
-  'puzzle-show': () => { if (practice) practice.result = 'shown'; },
+  'puzzle-show': () => { if (practice && practice.result !== 'right') { practice.result = 'shown'; notePractised('failed'); } },
   'puzzle-next': () => { if (practice) Object.assign(practice, { index: practice.index + 1, selected: null, tries: 0, result: null }); },
   'puzzle-close': () => { practice = null; },
   'tour-next': () => { tourStep = Math.min(TOUR.length - 1, tourStep + 1); },
   'tour-back': () => { tourStep = Math.max(0, tourStep - 1); },
   'tour-done': () => { tourStep = -1; save({ tourDone: true }); },
   'hint-more': () => { if (hintState.fen === observedFen) hintState.step = Math.min(LAST_STEP, hintState.step + 1); },
+  'trainer-open': () => { settingsOpen = false; practice = null; expanded = true; trainer = { choices: trainerChoices(OPENINGS, stats.openings) }; },
+  'trainer-choose': () => { trainer = { choices: trainerChoices(OPENINGS, stats.openings) }; },
+  'trainer-again': () => { if (trainer && trainer.state) trainer = { ...trainer, state: startTraining(trainer.state.opening) }; },
+  'trainer-reveal': () => { if (trainer && trainer.state) trainer = { ...trainer, state: trainerReveal(trainer.state) }; },
+  'trainer-close': () => { trainer = null; },
+  'export-data': () => exportData(),
+  'import-data': () => importData(),
+  'open-update': () => { if (updateFound) window.open(updateFound.url || RELEASES_PAGE, '_blank', 'noopener'); updateLater = true; },
+  'dismiss-update': () => { updateLater = true; },
   'elo-open': () => { settingsOpen = false; eloCard = { error: '' }; expanded = true; fetchElo(true); },
   'elo-close': () => { eloCard = null; },
   'elo-start': (values) => startEloGoal(values.target),
@@ -625,6 +747,7 @@ function onNewPosition(previous, fen) {
  */
 function startGame() {
   countGame();
+  archiveGame();
   gameCounted = false;
   if (hasReview()) {
     previousGame = { mine: { ...review.summary(), autoPlayed }, opponent: opponentReview.summary(), game: record.snapshot(), graded: gradedMoves() };
@@ -675,7 +798,9 @@ function gradeJobs() {
     const puzzle = puzzleFrom(entry);
     if (puzzle) {
       puzzles = addPuzzles(puzzles, [puzzle]);
-      save({ puzzles });
+      // What kind of slip it was, counted across games (themes.js).
+      stats = addTheme(stats, mistakeTheme(entry));
+      save({ puzzles, stats });
     }
     console.info(TAG, job.opponent ? 'GRADED_OPPONENT' : 'GRADED', job.san, graded.kind, 'best=' + entry.bestSan, 'drop=' + graded.drop.toFixed(3));
   }
@@ -689,6 +814,7 @@ function finishIfReady() {
   if ((gameOver || auto.waitingForNextGame()) && !jobs.length && hasReview() && !reviewShown) {
     reviewShown = true;
     countGame();
+    archiveGame();
     reviewCard.show({ ...review.summary(), autoPlayed }, true, opponentReview.summary(), 'Game review', record, gradedMoves());
   }
 }
@@ -914,10 +1040,15 @@ function render() {
   // Stepping back shows an earlier card in place of the live one; the status line stays live.
   const nav = infoHistory.nav();
   const shown = infoHistory.viewing ? withPicks(infoHistory.viewing.card) : live.card;
+  const updateCard = updateFound && !updateLater ? { caption: 'Update', title: `Knightlingo ${updateFound.version} is out`,
+    note: `You have ${updateFound.current}. The release page has the new files and what changed.`,
+    actions: [{ id: 'open-update', label: 'Open the release', primary: true }, { id: 'dismiss-update', label: 'Later' }] } : null;
   const card = eloCard ? eloGoalCard()
     : tourStep >= 0 ? tourCard(tourStep)
     : practice ? puzzleCard(practice.list[practice.index], { ...practice, total: practice.list.length })
-    : settingsOpen ? settingsCard(settings, puzzles.length)
+    : trainer ? (trainer.state ? trainerCard(trainer.state) : choiceCard(trainer.choices))
+    : settingsOpen ? withDataNote(settingsCard(settings, { practise: puzzles.length ? practiseLabel(puzzles) : null }))
+    : updateCard && !shown ? updateCard
     : shown && nav ? { ...shown, nav: { ...nav, past: !!infoHistory.viewing } } : shown;
   const view = withDebug({ ...live, card }, now);
   // The colour chip shows once a board is seen, so a wrong side can be fixed even while it blocks reading.
@@ -935,7 +1066,15 @@ function render() {
   // Settings → Loose pieces: dots on the pieces that can be won where they stand.
   markers.update(settings.unprotected && boardInView && observedFen && !terminal
     ? markerDots(labelBoard, memo('loose', observedFen, looseSquares), tracker.whiteBottom ? 'w' : 'b') : null);
+  // Settings → Eval bar: Stockfish's view of the game beside the board.
+  const scored = analysis && analysis.result && analysis.result.score ? analysis : lastScored;
+  if (analysis && analysis.result && analysis.result.score) lastScored = { result: analysis.result, fen: observedFen };
+  evalBar.update(settings.evalBar && boardInView && reliable && scored ? labelBoard : null,
+    scored ? { score: scored.result.score, turn: (scored.fen || observedFen).split(' ')[1] } : null);
 }
+
+/** The last position with a score, so the eval bar holds still while the next one is searched. */
+let lastScored = null;
 
 /** What the dock shows: a status line with a coloured dot, and an optional card below it. */
 /** Duolingo's chess home, with its Play button: the dock shows there too, for the Elo goal. */
@@ -1153,6 +1292,7 @@ function retire(reason) {
   arrow.destroy();
   coordinates.destroy();
   markers.destroy();
+  evalBar.destroy();
   reviewCard.destroy();
   debug.destroy();
   document.removeEventListener('visibilitychange', tick);
@@ -1189,6 +1329,7 @@ function tick() {
     arrow.update(null);
     coordinates.update(null);
     markers.update(null);
+    evalBar.update(null);
   }
   if (active || home || eloGoal || eloCard) render();
   // A hidden tab reads nothing; look in on it rarely (visibilitychange wakes it at once anyway).
@@ -1238,7 +1379,7 @@ function onPageBeat() {
 function onMessage(message) {
   if (message.type === 'toggle-dock' && alive()) { dock.toggleWanted(); tick(); }
 }
-function onScroll() { board = null; labelBoard = null; arrow.update(null); coordinates.update(null); markers.update(null); }
+function onScroll() { board = null; labelBoard = null; arrow.update(null); coordinates.update(null); markers.update(null); evalBar.update(null); }
 chrome.runtime.onMessage.addListener(onMessage);
 document.addEventListener('visibilitychange', tick);
 document.addEventListener('knightlingo-tick', onPageBeat);

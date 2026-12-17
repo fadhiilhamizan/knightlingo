@@ -24,6 +24,12 @@ export const SETTINGS = {
     choices: [[false, 'Off'], [true, 'On']], fallback: false },
   autoDelayMs: { label: 'Auto pause', help: 'Wait before Auto-play moves.',
     choices: [[0, 'None'], [1000, '1 s'], [2000, '2 s'], [4000, '4 s']], fallback: 0 },
+  evalBar: { label: 'Eval bar', help: 'A bar beside the board, as Stockfish sees the game: the bigger your side of it, the better you stand.',
+    choices: [[false, 'Off'], [true, 'On']], fallback: false },
+  palette: { label: 'Colours', help: 'Colour-blind: blue for your moves and orange-red for the opponent’s, on the board and the small boards.',
+    choices: [['standard', 'Standard'], ['colourblind', 'Colour-blind']], fallback: 'standard' },
+  updateCheck: { label: 'Check for updates', help: 'On: once a day asks GitHub for the latest Knightlingo version and says when a newer one is out. Nothing about you is sent. Off: Knightlingo never goes online.',
+    choices: [[false, 'Off'], [true, 'On']], fallback: false },
   historySize: { label: 'History', help: 'How many earlier cards ‹ › keeps.',
     choices: [[5, '5'], [10, '10'], [20, '20']], fallback: 10 },
   textSize: { label: 'Text size', help: '',
@@ -42,8 +48,12 @@ export function normalize(stored = {}) {
   return settings;
 }
 
-/** The dock card for the settings: one row of choices per setting. */
-export function settingsCard(settings, puzzleCount = 0) {
+/**
+ * The dock card for the settings: one row of choices per setting, then the tools. {@code extras}
+ * is the number of puzzles (older callers) or {practise: the Practise button's label or null}.
+ */
+export function settingsCard(settings, extras = {}) {
+  const practise = typeof extras === 'number' ? (extras ? `🧩 Practise your mistakes (${extras})` : null) : extras.practise;
   return {
     caption: 'Settings',
     controls: Object.entries(SETTINGS).map(([key, setting]) => ({
@@ -51,8 +61,11 @@ export function settingsCard(settings, puzzleCount = 0) {
       choices: setting.choices.map(([value, label]) => ({ value: JSON.stringify(value), label, on: settings[key] === value })),
     })),
     actions: [
-      ...(puzzleCount ? [{ id: 'practise', label: `🧩 Practise your mistakes (${puzzleCount})` }] : []),
+      ...(practise ? [{ id: 'practise', label: practise }] : []),
+      { id: 'trainer-open', label: '📖 Opening trainer' },
       { id: 'elo-open', label: '🎯 Elo goal' },
+      { id: 'export-data', label: '💾 Export data' },
+      { id: 'import-data', label: '📂 Import data' },
       { id: 'tour', label: 'Show the tour again' }, { id: 'close-settings', label: 'Done', primary: true }],
   };
 }

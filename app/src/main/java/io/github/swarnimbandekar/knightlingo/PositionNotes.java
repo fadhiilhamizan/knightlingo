@@ -32,6 +32,12 @@ final class PositionNotes {
     /** The opening named last, without looking at a new position (null before any). */
     Openings.Opening lastOpening() { return gameOpening; }
 
+    /** The table of named openings, read on first use: the opening trainer's lines. */
+    Openings openings() {
+        if (openings == null) openings = loader.get();
+        return openings;
+    }
+
     /** The loose pieces of a position. */
     List<MoveReasons.Loose> loose(String fen) {
         if (!Objects.equals(looseFen, fen)) { looseFen = fen; loose = fen == null ? List.of() : MoveReasons.looseSquares(fen); }

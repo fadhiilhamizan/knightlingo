@@ -35,6 +35,10 @@ final class ReviewSheet {
     private final Supplier<Stats.Summary> stats;
     private final Supplier<Integer> puzzles;
     private final Runnable onPractise;
+    /** The practice button's words (the puzzles due), and the past games' lines with what opens one. */
+    private Supplier<String> practiseLabel = () -> null;
+    private Supplier<List<String>> games = List::of;
+    private java.util.function.IntConsumer onOpenGame = index -> {};
 
     ReviewSheet(Context context, WindowManager windows, Supplier<Rect> anchor, Supplier<Stats.Summary> stats,
                 Supplier<Integer> puzzles, Runnable onPractise) {
@@ -44,6 +48,13 @@ final class ReviewSheet {
         this.stats = stats;
         this.puzzles = puzzles;
         this.onPractise = onPractise;
+    }
+
+    /** Spaced repetition's label for the practice button, and the list of past games. */
+    void extras(Supplier<String> practiseLabel, Supplier<List<String>> games, java.util.function.IntConsumer onOpenGame) {
+        this.practiseLabel = practiseLabel;
+        this.games = games;
+        this.onOpenGame = onOpenGame;
     }
 
     boolean visible() { return root != null && root.isAttachedToWindow(); }
@@ -415,7 +426,8 @@ final class ReviewSheet {
     private void addStats(LinearLayout content) {
         Stats.Summary all = stats.get();
         int count = puzzles.get();
-        if (all == null && count == 0) return;
+        List<String> past = games.get();
+        if (all == null && count == 0 && past.isEmpty()) return;
         Ui.add(content, section("All your games"), 14);
         if (all != null) {
             String trend = all.trend() == null ? "" : all.trend() > 0 ? " · ▲ " + all.trend() + "% lately"
@@ -427,10 +439,21 @@ final class ReviewSheet {
                 for (int i = 0; i < all.recent().size(); i++) last.append(i == 0 ? "" : " · ").append(all.recent().get(i)).append('%');
                 Ui.add(content, Ui.text(context, last.toString(), 12, SOFT, true), 2);
             }
+            if (all.theme() != null) Ui.add(content, Ui.text(context, "Most common slip: " + all.theme().label().toLowerCase(java.util.Locale.ROOT)
+                    + " (" + all.theme().count() + "×)", 12, SOFT, true), 2);
         }
         if (count > 0) {
-            TextView practise = navButton("🧩 Practise your mistakes (" + count + ")", "Practise the positions where you went wrong", true, () -> { hide(); onPractise.run(); });
+            String label = practiseLabel.get();
+            TextView practise = navButton(label != null ? label : "🧩 Practise your mistakes (" + count + ")", "Practise the positions where you went wrong", true, () -> { hide(); onPractise.run(); });
             Ui.add(content, practise, 8);
+        }
+        // Past games: tap one to replay it here.
+        if (!past.isEmpty()) {
+            Ui.add(content, section("Past games · tap to replay"), 14);
+            for (int i = 0; i < past.size(); i++) {
+                int index = i;
+                Ui.add(content, navButton(past.get(i), "Replay this game", true, () -> onOpenGame.accept(index)), 4);
+            }
         }
     }
 

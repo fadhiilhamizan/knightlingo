@@ -63,11 +63,64 @@ final class ArrowView extends View {
         invalidate();
     }
 
+    /** Settings → Eval bar: White's share from 0 to 1 and its words ("+1.2", "M3"), or null for none. */
+    private Float evalShare;
+    private String evalText;
+    private BoardVision.Observation evalBoard;
+
+    void evalBar(BoardVision.Observation board, Float whiteShare, String text) {
+        if (board == evalBoard && java.util.Objects.equals(whiteShare, evalShare) && java.util.Objects.equals(text, evalText)) return;
+        evalBoard = board;
+        evalShare = whiteShare;
+        evalText = text;
+        invalidate();
+    }
+
+    /** White's share of the bar for a score from White's side: about 0.9 at +4 pawns, as Lichess draws it. */
+    static float whiteShare(StockfishEngine.Score white) {
+        if (white == null) return .5f;
+        if (white.isMate()) return white.mate() > 0 ? 1f : white.mate() < 0 ? 0f : .5f;
+        double cp = Math.max(-1000, Math.min(1000, white.cp()));
+        return (float) (1 / (1 + Math.exp(-0.00368208 * cp)));
+    }
+
+    static String evalWords(StockfishEngine.Score white) {
+        if (white == null) return "";
+        if (white.isMate()) return "M" + Math.abs(white.mate());
+        return String.format(java.util.Locale.ROOT, "%+.1f", white.cp() / 100.0);
+    }
+
+    private void drawEvalBar(Canvas canvas) {
+        if (evalBoard == null || evalShare == null) return;
+        float height = Math.max(Ui.dp(getContext(), 10), evalBoard.size() / 34f);
+        float left = evalBoard.left() - location[0], right = left + evalBoard.size();
+        float bottom = evalBoard.top() - location[1] - Ui.dp(getContext(), 3), top = bottom - height;
+        if (top < 0) return; // no room above the board
+        float split = left + (right - left) * evalShare;
+        paint.setPathEffect(null);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setAlpha(255);
+        paint.setColor(0xff302e2b);
+        canvas.drawRect(left, top, right, bottom, paint);
+        paint.setColor(0xfff0f0f0);
+        canvas.drawRect(left, top, split, bottom, paint);
+        if (evalText != null && !evalText.isEmpty()) {
+            labelPaint.setStyle(Paint.Style.FILL);
+            labelPaint.setTypeface(Ui.weight(800));
+            labelPaint.setTextSize(height * .8f);
+            boolean whiteAhead = evalShare >= .5f;
+            labelPaint.setTextAlign(whiteAhead ? Paint.Align.LEFT : Paint.Align.RIGHT);
+            labelPaint.setColor(whiteAhead ? 0xff302e2b : 0xfff0f0f0);
+            canvas.drawText(evalText, whiteAhead ? left + height * .3f : right - height * .3f, bottom - height * .2f, labelPaint);
+        }
+    }
+
     @Override protected void onDraw(Canvas canvas) {
         getLocationOnScreen(location);
+        drawEvalBar(canvas);
         for (BoardLabels.Dot dot : dots) {
             labelPaint.setStyle(Paint.Style.FILL);
-            labelPaint.setColor(dot.mine() ? Ui.RED : Ui.YELLOW);
+            labelPaint.setColor(dot.mine() ? Ui.dotMine : Ui.dotTheirs);
             canvas.drawCircle(dot.x() - location[0], dot.y() - location[1], dot.radius(), labelPaint);
             labelPaint.setStyle(Paint.Style.STROKE);
             labelPaint.setStrokeWidth(dot.radius() * .3f);
@@ -95,7 +148,7 @@ final class ArrowView extends View {
         float endX = x(move.charAt(2), cell) - location[0];
         float endY = y(move.charAt(3), cell) - location[1];
         if (fromOnly) {
-            paint.setColor(Ui.GREEN);
+            paint.setColor(Ui.moveMine);
             paint.setStyle(Paint.Style.FILL);
             paint.setAlpha(64);
             canvas.drawCircle(startX, startY, cell * .42f, paint);
@@ -108,7 +161,7 @@ final class ArrowView extends View {
         float length = (float) Math.hypot(endX - startX, endY - startY);
         if (length < 1) return;
 
-        int color = capture ? Ui.CAPTURE : Ui.GREEN;
+        int color = capture ? Ui.moveCapture : Ui.moveMine;
         float inset = cell * .025f;
         float half = cell / 2f - inset;
         paint.setColor(color);
@@ -136,7 +189,7 @@ final class ArrowView extends View {
         for (int i = line.size() - 1; i >= 1; i--) {
             Coach.LineMove next = line.get(i);
             float[] s = segments[i];
-            int tint = next.mine() ? (next.capture() ? Ui.CAPTURE : Ui.GREEN) : Ui.RED;
+            int tint = next.mine() ? (next.capture() ? Ui.moveCapture : Ui.moveMine) : Ui.moveTheirs;
             int alpha = Math.round(255 * Math.max(.55f, 1 - (next.n() - 1) * .1f));
             drawArrow(canvas, s[0], s[1], s[2], s[3], cell, tint, .09f, alpha, next.n(), discs[i], !next.mine());
         }

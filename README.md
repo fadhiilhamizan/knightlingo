@@ -16,8 +16,12 @@ Android app + Chrome and Firefox extension · everything runs on your own device
 - **The dock:** a small translucent pill you can drag anywhere. ♞ turns Tip on and off, ▶ starts or stops Auto-play, and the coloured dot shows the state at a glance (green: tip ready, blue: Auto-play running, yellow: reading or confirming, red: error). Tap the text for the full explanation.
 - **While the opponent thinks:** Hint lists their sensible moves, each with your best answer, on a small board.
 - **Learn and Review:** grades every move, names the opening, warns about threats and (optionally) marks pieces that can be won. After the game: a replay of every move with an evaluation graph, Copy PGN, Open in Lichess, and stats across games.
-- **Practice:** your own mistakes become puzzles to solve again.
-- **Settings (⚙):** step-by-step hints, engine strength, how many opponent options, threats, loose pieces, Auto-play delay, history length and text size.
+- **Practice:** your own mistakes become puzzles to solve again, spaced out over days (1, 3, 7, 14, 30, 60) the more often you solve them at the first try. The stats say which kind of slip comes back most (allowing a mate, leaving a piece to be taken, missing a capture…).
+- **Past games:** the last 20 games are kept; open any of them from 📊 Review to replay it.
+- **Opening trainer:** play a named opening's moves on the dock's board until you know them.
+- **Elo goal:** Auto plays Oscar game after game, winning or losing on purpose, until your rating reaches a target.
+- **Export and import:** settings, puzzles, stats and past games in one file that the app and the extension both read.
+- **Settings (⚙):** step-by-step hints, engine strength, how many opponent options, threats, loose pieces, an eval bar, colour-blind safe colours, Auto-play delay, history length and text size.
 - **Private:** the board is read from pixels on your device; nothing is uploaded and no images are stored. See the [privacy policy](docs/privacy.md).
 
 | Android: home | Android: in a game |
@@ -30,7 +34,7 @@ Every [release](../../releases) has:
 
 | File | For |
 |---|---|
-| `Knightlingo-<version>-arm64-v8a.apk` | Android 13 or newer, 64-bit ARM phones |
+| `Knightlingo-<version>-arm64-v8a.apk` | Android 11 or newer, 64-bit ARM phones |
 | `Knightlingo-Extension-<version>.zip` | Chrome, Edge, Brave or another Chromium browser (version 116+) |
 | `Knightlingo-Firefox-<version>.zip` | Firefox 140+ (unsigned build; see [Firefox add-on](#firefox-add-on)) |
 | `SHA256SUMS.txt` | Checksums to verify the downloads |
@@ -49,7 +53,7 @@ Every [release](../../releases) has:
    - **Display over other apps:** for the dock and the arrow.
    - **Accessibility → Installed apps → Knightlingo Auto-play → On:** only needed for Auto-play, which taps the board for you. To use tips only, tap **Connect Tip only** instead.
    - **Notifications (optional):** shows that the screen connection is running.
-2. When Android asks what to share, choose **Single app → Duolingo**. Don't share the entire screen. Android 13 has no such choice and shares the whole screen; Knightlingo then keeps its own dock and arrow out of what it reads.
+2. When Android asks what to share, choose **Single app → Duolingo**. Don't share the entire screen. Android 11–13 have no such choice and share the whole screen; Knightlingo then keeps its own dock and arrow out of what it reads.
 
 ### Use
 
@@ -61,7 +65,9 @@ Every [release](../../releases) has:
 6. Tap **▶** to start Auto-play, or **■** to stop it and play by hand.
 7. Drag the dock off the board if it is in the way. Long-press **♞** to disconnect.
 
-Screen sharing has to be approved again each time you connect; the other permissions are remembered. **Check for updates** on the home screen opens the latest release in your browser; the app itself has no internet permission.
+Screen sharing has to be approved again each time you connect; the other permissions are remembered. **Check for updates** on the home screen opens the latest release in your browser; the app itself has no internet permission. **Export data** / **Import data** on the home screen save and read a backup file (import only while the coach is stopped).
+
+**Elo goal** (⚙ → 🎯 Elo goal) needs the accessibility service: it reads your rating on Duolingo's chess home and taps Continue, Oscar and Play. Start it on the chess home. It depends on Duolingo's screens, so watch the first game or two.
 
 ## Chrome extension
 
@@ -79,7 +85,8 @@ To update, unzip the new version over the same folder and click the reload **↻
 1. Sign in at [duolingo.com](https://www.duolingo.com) and open a chess match (`duolingo.com/chess-matches`).
 2. The dock appears at the top right of the page and works exactly like the Android one: **♞** for tips, **▶** for Auto-play, drag to move it, tap the text for details.
 3. Click the toolbar icon, or long-press **♞**, to hide or show the dock.
-4. Keyboard shortcuts (Alt+Shift+): **H** Hint · **A** Auto · **L** Learn · **R** Review · **C** coordinates · **G** settings · **← →** earlier advice.
+4. ⚙ Settings also has **Check for updates** (off by default; asks GitHub once a day), the opening trainer, the Elo goal and **Export / Import data**.
+5. Keyboard shortcuts (Alt+Shift+): **H** Hint · **A** Auto · **L** Learn · **R** Review · **C** coordinates · **G** settings · **← →** earlier advice.
 
 The first suggestion takes a moment while the engine loads. When a pawn promotes during Auto-play, Knightlingo picks the piece Stockfish wants; if Duolingo's picker is not recognised, it promotes to a queen or asks you to pick.
 

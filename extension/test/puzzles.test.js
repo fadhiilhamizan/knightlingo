@@ -11,7 +11,7 @@ test('only the player’s mistakes and blunders become puzzles, once each', () =
   assert.equal(puzzleFrom(entry('inaccuracy')), null);
   assert.equal(puzzleFrom(entry('blunder', FEN, true)), null);
   const one = puzzleFrom(entry('mistake'), 1);
-  assert.deepEqual(one, { fen: FEN, best: 'b1c3', played: 'd2d3', san: 'd3', bestSan: 'Nc3', whiteBottom: true, kind: 'mistake', added: 1, solved: 0 });
+  assert.deepEqual(one, { fen: FEN, best: 'b1c3', played: 'd2d3', san: 'd3', bestSan: 'Nc3', whiteBottom: true, kind: 'mistake', added: 1, solved: 0, due: 1, streak: 0 });
   const list = addPuzzles(addPuzzles([], [one]), [puzzleFrom(entry('blunder'), 2)]);
   assert.equal(list.length, 1);
   assert.equal(list[0].kind, 'blunder');

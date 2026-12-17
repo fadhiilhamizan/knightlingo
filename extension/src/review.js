@@ -62,6 +62,10 @@ h2 { margin: 0; font-size: 16px; }
 .tools { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
 .tools .done { color: #58cc02; font-size: 12px; align-self: center; }
 .stats .better { color: #c4d0d6; font-size: 12px; margin: 2px 0 6px; }
+.past summary { cursor: pointer; margin-top: 10px; }
+.past .game { display: block; width: 100%; text-align: left; margin-top: 4px; padding: 6px 8px; font: inherit; font-size: 12px;
+  color: #f1f7fb; background: #202f36; border: 1px solid #37464f; border-radius: 8px; cursor: pointer; }
+.past .game:hover { border-color: #1cb0f6; }
 .empty { color: #c4d0d6; padding: 10px; border-radius: 12px; background: rgba(255, 255, 255, .05); }
 `;
 
@@ -133,14 +137,15 @@ function replaySection(game, graded, ply, go, copied, onCopy, onLichess) {
 }
 
 /** Across games: the average, the trend, a sparkline of the last games, and the practice button. */
-function statsSection(extras, onPractise) {
-  const { stats, puzzles } = extras || {};
-  if (!stats && !puzzles) return null;
+function statsSection(extras, onPractise, onOpenGame) {
+  const { stats, puzzles, practise, games } = extras || {};
+  if (!stats && !puzzles && !(games && games.length)) return null;
   const parts = [['div', { class: 'section' }, 'All your games']];
   if (stats) {
     const trend = stats.trend === null ? '' : stats.trend > 0 ? ` · ▲ ${stats.trend}% lately` : stats.trend < 0 ? ` · ▼ ${-stats.trend}% lately` : ' · steady lately';
     parts.push(['div', `${stats.games} game${stats.games > 1 ? 's' : ''} · ${stats.average}% average${trend}`]);
     parts.push(['div', { class: 'better' }, `${stats.perGame} mistakes a finished game` + (stats.favourite ? ` · most played: ${stats.favourite}` : '')]);
+    if (stats.theme) parts.push(['div', { class: 'better' }, `Most common slip: ${stats.theme.label.toLowerCase()} (${stats.theme.count}×)`]);
     if (stats.recent.length >= 2) {
       const w = 268, h = 28, step = w / (stats.recent.length - 1);
       const points = stats.recent.map((a, i) => `${(i * step).toFixed(1)},${(h - (a / 100) * h).toFixed(1)}`).join(' ');
@@ -149,11 +154,16 @@ function statsSection(extras, onPractise) {
         ['polyline', { points, fill: 'none', stroke: '#58cc02', 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke' }]]);
     }
   }
-  if (puzzles) parts.push(['div', { class: 'tools' }, ['button', { on: { click: onPractise } }, `🧩 Practise your mistakes (${puzzles})`]]);
+  if (puzzles) parts.push(['div', { class: 'tools' }, ['button', { on: { click: onPractise } }, practise || `🧩 Practise your mistakes (${puzzles})`]]);
+  // Past games (games.js): tap one to replay it here.
+  if (games && games.length) {
+    parts.push(['details', { class: 'past' }, ['summary', { class: 'section' }, `Past games (${games.length}) · tap to replay`],
+      ...games.map((line, i) => ['button', { class: 'game', on: { click: () => onOpenGame(i) } }, line])]);
+  }
   return ['div', { class: 'stats' }, ...parts];
 }
 
-export function createReviewCard({ anchor, extras = () => null, onPractise = () => {} }) {
+export function createReviewCard({ anchor, extras = () => null, onPractise = () => {}, onOpenGame = () => {} }) {
   const host = document.createElement('knightlingo-review');
   const root = host.attachShadow({ mode: 'closed' });
   root.append(render([['style', CSS], ['div', { class: 'card', hidden: true, role: 'dialog', 'aria-label': 'Game review' }]]));
@@ -274,7 +284,7 @@ export function createReviewCard({ anchor, extras = () => null, onPractise = () 
             .then(() => { copied = 'Copied'; draw(); }, () => { copied = 'Copy failed'; draw(); });
         },
         () => { window.open(game.lichessUrl(), '_blank', 'noopener'); });
-      mount(card, [header, content, replay, opponentSection(opponent), statsSection(extras(), onPractise)]);
+      mount(card, [header, content, replay, opponentSection(opponent), statsSection(extras(), onPractise, onOpenGame)]);
     }
   }
 }

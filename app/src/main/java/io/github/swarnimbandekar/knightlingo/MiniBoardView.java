@@ -54,9 +54,9 @@ final class MiniBoardView extends View {
 
     static int color(String tone) {
         return switch (tone == null ? "" : tone) {
-            case "green" -> Ui.GREEN;
+            case "green" -> Ui.moveMine;
             case "yellow" -> Ui.YELLOW;
-            case "red" -> Ui.RED;
+            case "red" -> Ui.moveTheirs;
             case "blue" -> Ui.BLUE;
             case "purple" -> Ui.PURPLE;
             default -> Ui.SUBTLE;

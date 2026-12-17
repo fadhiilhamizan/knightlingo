@@ -20,6 +20,11 @@ final class Stats {
     final Map<String, Integer> openings = new LinkedHashMap<>();
     /** The last games' accuracy, newest first. */
     final List<Integer> recent = new ArrayList<>();
+    /** How often each kind of slip came back (Themes). */
+    final Map<String, Integer> themes = new LinkedHashMap<>();
+
+    /** Counts one more slip of this theme. */
+    void addTheme(String theme) { themes.merge(theme, 1, Integer::sum); }
 
     Stats() { for (Coach.Kind kind : Coach.Kind.values()) counts.put(kind, 0); }
 
@@ -35,7 +40,7 @@ final class Stats {
         while (recent.size() > RECENT) recent.remove(recent.size() - 1);
     }
 
-    record Summary(int games, int average, Integer trend, double perGame, String favourite, List<Integer> recent) {}
+    record Summary(int games, int average, Integer trend, double perGame, String favourite, List<Integer> recent, Themes.Top theme) {}
 
     /** What the review shows about all games: null before the first. */
     Summary summary() {
@@ -56,7 +61,7 @@ final class Stats {
         int slips = counts.get(Coach.Kind.MISTAKE) + counts.get(Coach.Kind.BLUNDER);
         List<Integer> shown = new ArrayList<>(recent.subList(0, Math.min(10, recent.size())));
         java.util.Collections.reverse(shown);
-        return new Summary(games, (int) Math.round(accuracySum / games), trend, Math.round(slips * 10.0 / games) / 10.0, favourite, shown);
+        return new Summary(games, (int) Math.round(accuracySum / games), trend, Math.round(slips * 10.0 / games) / 10.0, favourite, shown, Themes.top(themes));
     }
 
     private static double mean(List<Integer> values) {
@@ -72,6 +77,7 @@ final class Stats {
         text.append("games=").append(games).append('\n').append("moves=").append(moves).append('\n').append("accuracySum=").append(accuracySum).append('\n');
         for (Coach.Kind kind : Coach.Kind.values()) text.append("count.").append(kind.name()).append('=').append(counts.get(kind)).append('\n');
         for (Map.Entry<String, Integer> entry : openings.entrySet()) text.append("opening.").append(entry.getKey()).append('=').append(entry.getValue()).append('\n');
+        for (Map.Entry<String, Integer> entry : themes.entrySet()) text.append("theme.").append(entry.getKey()).append('=').append(entry.getValue()).append('\n');
         StringBuilder last = new StringBuilder();
         for (int value : recent) last.append(last.length() == 0 ? "" : ",").append(value);
         return text.append("recent=").append(last).append('\n').toString();
@@ -90,6 +96,7 @@ final class Stats {
                 else if (key.equals("accuracySum")) stats.accuracySum = Double.parseDouble(value);
                 else if (key.startsWith("count.")) stats.counts.put(Coach.Kind.valueOf(key.substring(6)), Integer.parseInt(value));
                 else if (key.startsWith("opening.")) stats.openings.put(key.substring(8), Integer.parseInt(value));
+                else if (key.startsWith("theme.")) stats.themes.put(key.substring(6), Integer.parseInt(value));
                 else if (key.equals("recent") && !value.isEmpty()) for (String one : value.split(",")) stats.recent.add(Integer.parseInt(one));
             }
         } catch (RuntimeException damaged) {

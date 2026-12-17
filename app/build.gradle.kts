@@ -9,7 +9,7 @@ android {
 
     defaultConfig {
         applicationId = "io.github.swarnimbandekar.knightlingo"
-        minSdk = 33
+        minSdk = 30
         targetSdk = 36
         versionCode = 25
         versionName = "1.0.9"

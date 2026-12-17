@@ -27,7 +27,7 @@ public final class MainActivity extends Activity {
     private String shareStep() { return getString(WHOLE_SCREEN_ONLY ? R.string.setup_share_step_whole : R.string.setup_share_step_app); }
     private String shareHint() { return getString(WHOLE_SCREEN_ONLY ? R.string.setup_share_hint_whole : R.string.setup_share_hint_app); }
 
-    private static final int REQUEST_CAPTURE = 40, REQUEST_NOTIFICATION = 41;
+    private static final int REQUEST_CAPTURE = 40, REQUEST_NOTIFICATION = 41, REQUEST_EXPORT = 42, REQUEST_IMPORT = 43;
     private enum Pending { NONE, OVERLAY, TOUCH, NOTIFICATION }
     private final Handler handler = new Handler(Looper.getMainLooper());
     private TextView overlayStatus, touchStatus, notificationStatus, screenStatus, setupHint, progressLabel;
@@ -177,6 +177,28 @@ public final class MainActivity extends Activity {
         TextView updateNote = Ui.text(this, getString(R.string.setup_update_note, versionName()), 12, Ui.MUTED, false);
         updateNote.setGravity(Gravity.CENTER_HORIZONTAL);
         Ui.add(content, updateNote, 6);
+        // Your data: one JSON file the extension reads too (Backup), saved where the player picks.
+        LinearLayout data = new LinearLayout(this);
+        data.setOrientation(LinearLayout.HORIZONTAL);
+        Button export = Ui.button(this, getString(R.string.setup_export), false);
+        export.setOnClickListener(view -> startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
+                .putExtra(Intent.EXTRA_TITLE, Backup.name(System.currentTimeMillis())), REQUEST_EXPORT));
+        Button importing = Ui.button(this, getString(R.string.setup_import), false);
+        importing.setOnClickListener(view -> {
+            if (TipService.running) { toast(getString(R.string.toast_import_stop_first)); return; }
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/json", "text/plain", "application/octet-stream"}), REQUEST_IMPORT);
+        });
+        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, -2, 1);
+        data.addView(export, half);
+        LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, -2, 1);
+        second.leftMargin = Ui.dp(this, 8);
+        data.addView(importing, second);
+        Ui.add(content, data, 16);
+        TextView dataNote = Ui.text(this, getString(R.string.setup_data_note), 12, Ui.MUTED, false);
+        dataNote.setGravity(Gravity.CENTER_HORIZONTAL);
+        Ui.add(content, dataNote, 6);
         setContentView(scroll);
     }
 
@@ -297,7 +319,8 @@ public final class MainActivity extends Activity {
             refreshStatus();
             return;
         }
-        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        // Android 13 and later ask for notifications; earlier versions allow them from the start.
+        if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                 && !getPreferences(MODE_PRIVATE).getBoolean("notificationAsked", false)) {
             pending = Pending.NOTIFICATION;
             getPreferences(MODE_PRIVATE).edit().putBoolean("notificationAsked", true).apply();
@@ -319,6 +342,12 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == REQUEST_EXPORT || request == REQUEST_IMPORT) {
+            if (result == RESULT_OK && data != null && data.getData() != null) {
+                if (request == REQUEST_EXPORT) exportTo(data.getData()); else importFrom(data.getData());
+            }
+            return;
+        }
         if (request != REQUEST_CAPTURE) return;
         captureRequested = false;
         if (result != RESULT_OK || data == null) {
@@ -330,6 +359,40 @@ public final class MainActivity extends Activity {
                 .putExtra(TipService.RESULT_CODE, result).putExtra(TipService.RESULT_DATA, data);
         startForegroundService(service);
         handler.postDelayed(this::refreshStatus, 400);
+    }
+
+    private void toast(String text) { android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_LONG).show(); }
+
+    /** Writes the backup (settings, puzzles, stats, past games) to the file the player picked. */
+    private void exportTo(android.net.Uri uri) {
+        try (java.io.OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+            if (out == null) throw new java.io.IOException("no file");
+            android.content.SharedPreferences store = getSharedPreferences("settings", MODE_PRIVATE);
+            out.write(Backup.make(store, store, versionName(), System.currentTimeMillis()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            toast(getString(R.string.toast_exported));
+        } catch (java.io.IOException | org.json.JSONException | SecurityException error) {
+            toast(getString(R.string.toast_export_failed, String.valueOf(error.getMessage())));
+        }
+    }
+
+    /** Reads a backup file; only while the coach is stopped, so it does not write over it. */
+    private void importFrom(android.net.Uri uri) {
+        if (TipService.running) { toast(getString(R.string.toast_import_stop_first)); return; }
+        try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) throw new java.io.IOException("no file");
+            java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            for (int n; (n = in.read(buffer)) > 0; ) {
+                bytes.write(buffer, 0, n);
+                if (bytes.size() > 8 * 1024 * 1024) throw new IllegalArgumentException(getString(R.string.toast_import_too_big));
+            }
+            android.content.SharedPreferences store = getSharedPreferences("settings", MODE_PRIVATE);
+            toast(Backup.restore(bytes.toString("UTF-8"), store, store).words());
+        } catch (IllegalArgumentException error) {
+            toast(error.getMessage());
+        } catch (java.io.IOException | SecurityException error) {
+            toast(getString(R.string.toast_import_failed, String.valueOf(error.getMessage())));
+        }
     }
 
     private void refreshStatus() {
@@ -345,7 +408,9 @@ public final class MainActivity extends Activity {
         touchStatus.setText(!touch ? getString(R.string.status_touch_needed) : connected ? getString(R.string.status_touch_ready)
                 : stalled ? getString(R.string.status_touch_stalled) : getString(R.string.status_touch_connecting));
         touchStatus.setTextColor(touch && connected ? Ui.GREEN : Ui.TEXT);
-        boolean notifications = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+        boolean notifications = android.os.Build.VERSION.SDK_INT >= 33
+                ? checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                : getSystemService(android.app.NotificationManager.class).areNotificationsEnabled();
         notificationStatus.setText(notifications
                 ? getString(R.string.status_notifications_on) : getString(R.string.status_notifications_off));
         styleRow(overlayRow, overlayAction, !overlay);

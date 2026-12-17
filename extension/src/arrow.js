@@ -27,14 +27,14 @@ export function createArrow() {
       const x = (file) => board.left + ((board.whiteBottom ? file.charCodeAt(0) - 97 : 104 - file.charCodeAt(0)) + 0.5) * cell;
       const y = (rank) => board.top + ((board.whiteBottom ? 56 - rank.charCodeAt(0) : rank.charCodeAt(0) - 49) + 0.5) * cell;
       const sx = x(tip.move[0]), sy = y(tip.move[1]), ex = x(tip.move[2]), ey = y(tip.move[3]);
-      const key = [sx, sy, ex, ey, tip.capture, !!tip.fromOnly, ahead ? ahead.map((move) => move.uci).join() : '']
+      const key = [sx, sy, ex, ey, tip.capture, !!tip.fromOnly, ahead ? ahead.map((move) => move.uci).join() : '', LINE_COLORS.mine]
         .map((v) => (typeof v === 'number' ? v.toFixed(1) : v)).join();
       svg.style.display = '';
       if (key === drawn) return;
       drawn = key;
       // A step-by-step hint's first step: only the piece to move is ringed.
       if (tip.fromOnly) {
-        mount(svg, [['circle', { cx: sx, cy: sy, r: cell * 0.42, fill: '#58cc02', 'fill-opacity': 0.25, stroke: '#58cc02', 'stroke-width': cell * 0.08 }]]);
+        mount(svg, [['circle', { cx: sx, cy: sy, r: cell * 0.42, fill: LINE_COLORS.mine, 'fill-opacity': 0.25, stroke: LINE_COLORS.mine, 'stroke-width': cell * 0.08 }]]);
         return;
       }
       const color = tip.capture ? LINE_COLORS.capture : LINE_COLORS.mine;

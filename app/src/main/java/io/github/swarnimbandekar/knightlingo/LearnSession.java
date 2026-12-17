@@ -203,6 +203,7 @@ final class LearnSession {
         if (!counted && !review.isEmpty()) toCount = review.summary();
         counted = false;
         if (!review.isEmpty() || autoPlayed > 0 && !opponentReview.isEmpty()) previousGame = finishedNow(record.snapshot());
+        if (!record.moves.isEmpty()) toArchive = finishedNow(record.snapshot());
         record = new GameRecord();
         review = new Coach.Review();
         opponentReview = new Coach.Review();
@@ -272,7 +273,8 @@ final class LearnSession {
         if ((gameOver || waitingForNextGame) && jobs.isEmpty() && !review.isEmpty() && !reviewShown) {
             reviewShown = true;
             if (!counted) { counted = true; toCount = review.summary(); }
-            return finishedNow(record.snapshot());
+            toArchive = finishedNow(record.snapshot());
+            return toArchive;
         }
         return null;
     }
@@ -295,6 +297,14 @@ final class LearnSession {
     synchronized boolean hasReview() { return !review.isEmpty() || autoPlayed > 0 && !opponentReview.isEmpty(); }
 
     synchronized boolean showsPreviousGame() { return review.isEmpty() && previousGame != null; }
+
+    /** A game that ended (or was left for a new one) for the list of past games, once; else null. */
+    private Finished toArchive;
+    synchronized Finished takeGameToArchive() {
+        Finished game = toArchive;
+        toArchive = null;
+        return game;
+    }
 
     /** The player's mistakes graded since the last call: new puzzles. */
     synchronized List<Coach.Entry> takeMistakes() {

@@ -15,9 +15,46 @@ final class Puzzles {
     private Puzzles() {}
 
     static final int LIMIT = 60;
+    /** Spaced repetition, as puzzles.js: days until a puzzle solved at the first try comes back. */
+    static final int[] INTERVAL_DAYS = {1, 3, 7, 14, 30, 60};
+    private static final long DAY = 24L * 60 * 60 * 1000, SOON = 10L * 60 * 1000;
 
-    record Puzzle(String fen, String best, String played, String san, String bestSan, boolean whiteBottom, String kind, long added, int solved) {
-        Puzzle solvedOnce() { return new Puzzle(fen, best, played, san, bestSan, whiteBottom, kind, added, solved + 1); }
+    /** {@code due}: when it is next practised (0: now); {@code streak}: first-try solves in a row. */
+    record Puzzle(String fen, String best, String played, String san, String bestSan, boolean whiteBottom, String kind, long added, int solved,
+                  long due, int streak) {
+        Puzzle(String fen, String best, String played, String san, String bestSan, boolean whiteBottom, String kind, long added, int solved) {
+            this(fen, best, played, san, bestSan, whiteBottom, kind, added, solved, added, 0);
+        }
+        Puzzle solvedOnce() { return new Puzzle(fen, best, played, san, bestSan, whiteBottom, kind, added, solved + 1, due, streak); }
+        boolean isDue(long now) { return due <= now; }
+
+        /** After one practice: "clean" (first try), "helped" (after a wrong try) or "failed" (answer shown). */
+        Puzzle reviewed(String outcome, long now) {
+            if ("clean".equals(outcome)) {
+                int days = INTERVAL_DAYS[Math.min(streak, INTERVAL_DAYS.length - 1)];
+                return new Puzzle(fen, best, played, san, bestSan, whiteBottom, kind, added, solved + 1, now + days * DAY, streak + 1);
+            }
+            if ("helped".equals(outcome)) return new Puzzle(fen, best, played, san, bestSan, whiteBottom, kind, added, solved + 1, now + DAY, 0);
+            return new Puzzle(fen, best, played, san, bestSan, whiteBottom, kind, added, solved, now + SOON, 0);
+        }
+    }
+
+    static int dueCount(List<Puzzle> list, long now) {
+        int count = 0;
+        for (Puzzle puzzle : list) if (puzzle.isDue(now)) count++;
+        return count;
+    }
+
+    /** The Practise button's label: the puzzles due, or all of them when none is. */
+    static String practiseLabel(List<Puzzle> list, long now) {
+        int due = dueCount(list, now);
+        return due > 0 ? "🧩 Practise your mistakes (" + due + " due)" : "🧩 Practise your mistakes (" + list.size() + ", none due)";
+    }
+
+    /** When a puzzle comes back, in words. */
+    static String whenAgain(long due, long now) {
+        long days = Math.round((due - now) / (double) DAY);
+        return days <= 0 ? "in this practice again" : days == 1 ? "tomorrow" : "in " + days + " days";
     }
 
     /** A puzzle from a graded move, or null when it was not a mistake of the player's. */
@@ -37,9 +74,18 @@ final class Puzzles {
     }
 
     /** The order to practise in: the least solved first, newest first among equals. */
-    static List<Puzzle> practiceOrder(List<Puzzle> list) {
-        List<Puzzle> order = new ArrayList<>(list);
-        order.sort(Comparator.comparingInt(Puzzle::solved)); // stable: keeps newest first among equals
+    static List<Puzzle> practiceOrder(List<Puzzle> list) { return practiceOrder(list, Long.MAX_VALUE); }
+
+    /**
+     * As puzzles.js: when some are due, only those, the longest waiting first (unsolved before
+     * solved among equals); when none are, all of them, the soonest due first.
+     */
+    static List<Puzzle> practiceOrder(List<Puzzle> list, long now) {
+        List<Puzzle> order = new ArrayList<>();
+        for (Puzzle puzzle : list) if (puzzle.isDue(now)) order.add(puzzle);
+        if (order.isEmpty()) order.addAll(list);
+        // Stable: keeps newest first among equals.
+        order.sort(Comparator.comparingLong((Puzzle p) -> now == Long.MAX_VALUE ? 0 : p.due()).thenComparingInt(Puzzle::solved));
         return order;
     }
 
@@ -79,6 +125,7 @@ final class Puzzles {
         if (done) arrows.add(new CoachCards.Arrow(puzzle.best().substring(0, 2), puzzle.best().substring(2, 4), CoachCards.BETTER));
         if (done && puzzle.played() != null) arrows.add(new CoachCards.Arrow(puzzle.played().substring(0, 2), puzzle.played().substring(2, 4), CoachCards.PLAYED));
         String note = "right".equals(state.result()) ? "✅ Right: " + Coach.moveWords(puzzle.fen(), puzzle.best()) + "."
+                + (puzzle.due() > System.currentTimeMillis() ? "\nComes back " + whenAgain(puzzle.due(), System.currentTimeMillis()) + "." : "")
                 : "shown".equals(state.result()) ? "The answer: " + Coach.moveWords(puzzle.fen(), puzzle.best()) + ".\nIn the game you played " + puzzle.san() + " (red)."
                 : "wrong".equals(state.result()) ? "Not that one" + (state.tries() > 1 ? " (" + state.tries() + " tries)" : "") + ". Try again, or show the answer."
                 : state.selected() != null ? "Now tap where the piece on " + state.selected() + " goes."
@@ -100,7 +147,8 @@ final class Puzzles {
         StringBuilder text = new StringBuilder();
         for (Puzzle p : list) {
             text.append(String.join("\t", p.fen(), p.best(), p.played() == null ? "" : p.played(), p.san(), p.bestSan(),
-                    p.whiteBottom() ? "1" : "0", p.kind(), Long.toString(p.added()), Integer.toString(p.solved()))).append('\n');
+                    p.whiteBottom() ? "1" : "0", p.kind(), Long.toString(p.added()), Integer.toString(p.solved()),
+                    Long.toString(p.due()), Integer.toString(p.streak()))).append('\n');
         }
         return text.toString();
     }
@@ -110,9 +158,12 @@ final class Puzzles {
         if (text == null) return list;
         for (String line : text.split("\n")) {
             String[] f = line.split("\t", -1);
-            if (f.length != 9) continue;
+            // Nine fields before spaced repetition; eleven with when it is due and the streak.
+            if (f.length != 9 && f.length != 11) continue;
             try {
-                list.add(new Puzzle(f[0], f[1], f[2].isEmpty() ? null : f[2], f[3], f[4], f[5].equals("1"), f[6], Long.parseLong(f[7]), Integer.parseInt(f[8])));
+                long due = f.length == 11 ? Long.parseLong(f[9]) : 0;
+                int streak = f.length == 11 ? Integer.parseInt(f[10]) : 0;
+                list.add(new Puzzle(f[0], f[1], f[2].isEmpty() ? null : f[2], f[3], f[4], f[5].equals("1"), f[6], Long.parseLong(f[7]), Integer.parseInt(f[8]), due, streak));
             } catch (NumberFormatException ignored) { /* a damaged line is dropped */ }
         }
         return list;

@@ -10,6 +10,8 @@ const SVG = 'http://www.w3.org/2000/svg';
 /** Where a dot sits inside its square, as fractions of a square: [x, y, width, height]. */
 export const MARK_BOX = [0.76, 0.05, 0.18, 0.18];
 export const MINE = '#ff4b4b', THEIRS = '#ffc800';
+/** The dots' colours in use; palette.js changes them for the colour-blind palette. */
+export const DOT_COLORS = { mine: MINE, theirs: THEIRS };
 
 /** The dots for a board on screen: {x, y, r, color} (centre and radius). loose: [{square, color}]. */
 export function markerDots(board, loose, myColor) {
@@ -21,7 +23,7 @@ export function markerDots(board, loose, myColor) {
       x: board.left + (column + MARK_BOX[0] + MARK_BOX[2] / 2) * cell,
       y: board.top + (row + MARK_BOX[1] + MARK_BOX[3] / 2) * cell,
       r: cell * MARK_BOX[2] * 0.42,
-      color: color === myColor ? MINE : THEIRS,
+      color: color === myColor ? DOT_COLORS.mine : DOT_COLORS.theirs,
     };
   });
 }
