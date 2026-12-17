@@ -118,3 +118,16 @@ test('the review replays the game move by move and copies the PGN', async () => 
   assert.equal(practised, 1);
   card.destroy();
 });
+
+test('a number field sends its value with the card button, and Enter presses the main one', () => {
+  const card = { caption: 'Elo goal', inputs: [{ id: 'target', label: 'Target Elo', value: '' }],
+    actions: [{ id: 'elo-start', label: 'Start', primary: true }, { id: 'elo-close', label: 'Cancel' }] };
+  const { dock, root, calls, click } = dockWith(card);
+  const input = root.querySelector('input[data-input="target"]');
+  input.value = '500';
+  click('button[data-action="elo-start"]');
+  input.value = '480';
+  input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, composed: true }));
+  assert.deepEqual(calls, [['onAction', 'elo-start', { target: '500' }], ['onAction', 'elo-start', { target: '480' }]]);
+  dock.destroy();
+});

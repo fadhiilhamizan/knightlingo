@@ -16,6 +16,8 @@ export const SETTINGS = {
     choices: [[true, 'On'], [false, 'Off']], fallback: true },
   unprotected: { label: 'Loose pieces', help: 'Mark pieces on the board that are attacked and not protected.',
     choices: [[false, 'Off'], [true, 'On']], fallback: false },
+  autoGoal: { label: 'Auto goal', help: 'Lose gives the game away on purpose (hangs pieces until mated), to bring your rating down.',
+    choices: [['win', 'Win'], ['lose', 'Lose']], fallback: 'win' },
   autoDelayMs: { label: 'Auto pause', help: 'Wait before Auto-play moves.',
     choices: [[0, 'None'], [1000, '1 s'], [2000, '2 s'], [4000, '4 s']], fallback: 0 },
   historySize: { label: 'History', help: 'How many earlier cards ‹ › keeps.',
@@ -46,6 +48,7 @@ export function settingsCard(settings, puzzleCount = 0) {
     })),
     actions: [
       ...(puzzleCount ? [{ id: 'practise', label: `🧩 Practise your mistakes (${puzzleCount})` }] : []),
+      { id: 'elo-open', label: '🎯 Elo goal' },
       { id: 'tour', label: 'Show the tour again' }, { id: 'close-settings', label: 'Done', primary: true }],
   };
 }

@@ -40,7 +40,7 @@ for (const target of TARGETS) {
   mkdirSync(`${out}/stockfish`, { recursive: true });
   mkdirSync(`${out}/icons`, { recursive: true });
 
-  const entryPoints = { content: 'src/content.js', background: target.background };
+  const entryPoints = { content: 'src/content.js', pageclock: 'src/pageclock.js', background: target.background };
   if (target.offscreen) entryPoints.offscreen = 'src/offscreen.js';
   await build({
     entryPoints,

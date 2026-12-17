@@ -11,6 +11,7 @@
   "host_permissions": ["https://www.duolingo.com/*"],
   "background": { "service_worker": "background.js" },
   "content_scripts": [
+    { "matches": ["https://www.duolingo.com/*"], "js": ["pageclock.js"], "run_at": "document_start", "world": "MAIN" },
     { "matches": ["https://www.duolingo.com/*"], "js": ["content.js"], "run_at": "document_idle" }
   ],
   "content_security_policy": {

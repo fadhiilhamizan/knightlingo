@@ -642,7 +642,8 @@ public final class TipService extends Service {
                 : pending != null ? "Grading " + pending + "…"
                 : learning ? side + (myTurn ? (tipOn ? "Your turn · finding a hint…" : "Your turn · guess!") : "Opponent’s turn")
                 : ready ? side + "Your turn"
-                : auto.enabled() && reliable && !observedTerminal ? side + (myTurn ? "Auto is thinking…" : "Auto · opponent’s turn")
+                : auto.enabled() && reliable && !observedTerminal ? side + (auto.lose ? (myTurn ? "Auto · losing on purpose" : "Auto (Lose) · opponent’s turn")
+                        : myTurn ? "Auto is thinking…" : "Auto · opponent’s turn")
                 : tipOn && reliable && myTurn && !observedTerminal && lastError == null ? side + "Thinking…"
                 : (reliable ? side : "") + coachStatus;
         String detail = wholeScreenDetected ? "Disconnect, then reconnect with ‘Single app → Duolingo’."
@@ -1159,6 +1160,7 @@ public final class TipService extends Service {
     private void applySettings() {
         history.setLimit(settings.number("historySize"));
         auto.delay = settings.number("autoDelayMs");
+        auto.lose = "lose".equals(settings.get("autoGoal"));
         engineMs = settings.number("engineMs");
         optionLines = settings.number("optionLines");
         session.avoidDraws = settings.on("avoidDraws");

@@ -1,5 +1,6 @@
 // Port of AutoPlay.java: acts on positions already confirmed by GameTracker.
 import { endsGame } from './movetip.js';
+import { losingMove } from './losing.js';
 
 const OFF = 'off', READY = 'ready', MOVING = 'moving', WAITING_CHANGE = 'waiting';
 
@@ -22,6 +23,8 @@ export class AutoPlay {
     this.note = '';
     /** Settings → Auto pause: how long a ready move waits before it is played. */
     this.delay = 0;
+    /** Settings → Auto goal: 'win' plays Stockfish's move, 'lose' the move that gives the most away. */
+    this.goal = 'win';
     this.readyFen = null;
     this.readyAt = 0;
   }
@@ -87,12 +90,14 @@ export class AutoPlay {
       // The tracker validates legal moves, manual moves and a new game's opening.
       this.resetMove();
     }
-    if (!position.myTurn || !tip || position.fen !== analyzedFen) return null;
-    // The tracker has already confirmed stable legal frames. Act once analysis is ready and the
-    // player's chosen pause has passed.
+    const losing = this.goal === 'lose';
+    if (!position.myTurn || (!losing && (!tip || position.fen !== analyzedFen))) return null;
+    // The tracker has already confirmed stable legal frames. Act once analysis is ready (Lose needs
+    // none) and the player's chosen pause has passed.
     if (this.readyFen !== position.fen) { this.readyFen = position.fen; this.readyAt = now; }
     if (now - this.readyAt < this.delay) return null;
-    this.move = tip.move;
+    this.move = losing ? losingMove(position.fen) : tip.move;
+    if (!this.move) return null;
     return this.issue(position, now);
   }
 

@@ -36,6 +36,9 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   const tabs = await chrome.tabs.query({ url: 'https://www.duolingo.com/*' }).catch(() => []);
   for (const tab of tabs) {
     if (tab.id == null || tab.discarded) continue;
+    // The page clock first (it keeps the game running in a hidden tab during Auto-play; it skips
+    // itself when a copy is already there), then the content script.
+    chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['pageclock.js'], world: 'MAIN' }).catch(() => {});
     chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] }).catch(() => {});
   }
 });

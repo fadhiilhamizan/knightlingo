@@ -33,6 +33,8 @@ final class UserSettings {
         define("threats", "Threats", "Say what the opponent threatens on your turn.", "true", "true", "On", "false", "Off");
         define("unprotected", "Loose pieces", "Mark pieces on the board that are attacked and not protected.", "false",
                 "false", "Off", "true", "On");
+        define("autoGoal", "Auto goal", "Lose gives the game away on purpose (hangs pieces until mated), to bring your rating down.", "win",
+                "win", "Win", "lose", "Lose");
         define("autoDelayMs", "Auto pause", "Wait before Auto-play moves.", "0", "0", "None", "1000", "1 s", "2000", "2 s", "4000", "4 s");
         define("historySize", "History", "How many earlier cards ‹ › keeps.", "10", "5", "5", "10", "10", "20", "20");
         define("textSize", "Text size", "", "100", "90", "Small", "100", "Normal", "115", "Large", "130", "Larger");

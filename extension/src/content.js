@@ -32,6 +32,7 @@ const OPENINGS = parseOpenings(openingList);
 const OPENING_UNTIL_MOVE = 15;
 import { normalize, settingsCard } from './settings.js';
 import { hintStep, LAST_STEP } from './hint.js';
+import { ELO_MIN, ELO_MAX, parseTarget, direction, reached, autoGoalFor, userIdFromCookie, eloFrom, nextStep, goalLabel } from './elogoal.js';
 
 const TAG = '[ChessTip]';
 const STALE_MS = 1500;
@@ -168,10 +169,10 @@ const dock = createDock({
     applySettings();
     render();
   },
-  onAction: (id) => {
+  onAction: (id, values = {}) => {
     const action = ACTIONS[id] || (id.startsWith('fold:') ? () => toggleFold(id.slice(5))
       : id.startsWith('square:') ? () => onPuzzleSquare(id.slice(7)) : null);
-    if (action) { action(); render(); }
+    if (action) { action(values); render(); }
   },
   onCapture: () => debug.capture('manual'),
   onDebugOff: () => debug.setEnabled(false),
@@ -273,6 +274,160 @@ window.addEventListener('keydown', onShortcut, true);
 function applySettings() {
   infoHistory.setLimit(settings.historySize);
   auto.delay = settings.autoDelayMs;
+  auto.goal = eloGoal ? autoGoalFor(eloGoal) : settings.autoGoal;
+}
+
+// ---- Elo goal ------------------------------------------------------------------------------------
+// Plays Oscar game after game, with Auto on the Lose or Win goal, until the chess rating reaches
+// the target. It reads the rating from Duolingo's own matches answer (the one the chess home
+// loads), clicks Play on the chess home, lets Auto play, and clicks Continue on the result
+// screens. It keeps going after a reload, and stops at the target or when Auto is stopped.
+
+/** The running goal {target, direction, games, startElo}, or null; kept in storage. */
+let eloGoal = null;
+/** The Elo goal card while it is open: {error}. */
+let eloCard = null;
+/** The rating last read, and when. */
+let eloNow = null;
+let eloReadAt = -Infinity;
+let eloReading = null;
+/** No page action before this time: Duolingo is still reacting to the last click. */
+let goalBusyUntil = 0;
+/** What the goal last did, for the card and the log. */
+let goalNote = '';
+
+chrome.storage.local.get('eloGoal').then((stored) => {
+  if (stored.eloGoal && Number.isFinite(stored.eloGoal.target)) {
+    eloGoal = stored.eloGoal;
+    applySettings();
+    console.info(TAG, 'ELO_GOAL_RESUMED', JSON.stringify(eloGoal));
+  }
+}).catch(() => {});
+
+// Firefox runs a content script's fetch as the extension; content.fetch is the page's own.
+// eslint-disable-next-line no-undef
+const pageFetch = typeof content !== 'undefined' && content && content.fetch ? content.fetch.bind(content) : fetch;
+
+/** Reads the chess rating, at most every 4 s unless forced; resolves to it or null. */
+function fetchElo(force = false) {
+  if (eloReading) return eloReading;
+  if (!force && performance.now() - eloReadAt < 4000) return Promise.resolve(eloNow);
+  const user = userIdFromCookie(document.cookie);
+  if (!user) { goalNote = 'Sign in to Duolingo first.'; return Promise.resolve(null); }
+  eloReading = pageFetch(`/chess/1/${user}/matches?matchesLimit=0&_=${Date.now()}`, { credentials: 'include' })
+    .then((response) => (response.ok ? response.json() : null))
+    .then((matches) => {
+      const elo = eloFrom(matches);
+      if (elo != null) { eloNow = elo; eloReadAt = performance.now(); }
+      return elo;
+    })
+    .catch(() => null)
+    .finally(() => { eloReading = null; if (alive()) render(); });
+  return eloReading;
+}
+
+async function startEloGoal(typed) {
+  const target = parseTarget(typed);
+  if (target == null) { eloCard = { error: `Type a target Elo from ${ELO_MIN} to ${ELO_MAX}.` }; return; }
+  const elo = await fetchElo(true);
+  if (elo == null) { eloCard = { error: 'Could not read your Elo. Open the chess home of Duolingo, signed in.' }; render(); return; }
+  const way = direction(elo, target);
+  if (!way) { eloCard = { error: `Your Elo is already ${elo}.` }; render(); return; }
+  eloGoal = { target, direction: way, games: 0, startElo: elo };
+  chrome.storage.local.set({ eloGoal }).catch(() => {});
+  eloCard = null;
+  goalNote = '';
+  applySettings();
+  console.info(TAG, 'ELO_GOAL_STARTED', JSON.stringify(eloGoal));
+  render();
+}
+
+function stopEloGoal(note) {
+  if (!eloGoal) return;
+  console.info(TAG, 'ELO_GOAL_STOPPED', note, 'elo=' + eloNow);
+  eloGoal = null;
+  chrome.storage.local.remove('eloGoal').catch(() => {});
+  goalNote = note;
+  applySettings();
+  if (auto.enabled()) auto.pause(note);
+  eloCard = { error: '', done: note };
+  expanded = true;
+}
+
+/** One step of the goal on whatever page Duolingo shows. Runs from tick(). */
+function runEloGoal() {
+  if (!eloGoal || retired) return;
+  const now = performance.now();
+  if (now < goalBusyUntil) return;
+  const visible = (element) => !!element && element.getClientRects().length > 0 && !element.disabled;
+  const next = document.querySelector('[data-test="player-next"]');
+  const play = document.querySelector('[data-test="chess-match-play-button"]');
+  const step = nextStep({
+    path: location.pathname, hasNext: visible(next), hasPlay: visible(play), inGame: !!boardCanvas(),
+  });
+  if (step === 'continue') {
+    goalBusyUntil = now + 1500;
+    next.click();
+    return;
+  }
+  if (step === 'play') {
+    auto.goal = autoGoalFor(eloGoal);
+    if (!auto.enabled()) {
+      auto.start(now);
+      promotionFen = null;
+      promotion = null;
+      verdict = null;
+      console.info(TAG, 'AUTO_STARTED', 'elo-goal', auto.goal);
+    }
+    return;
+  }
+  if (step === 'check-elo') {
+    goalBusyUntil = now + 2500;
+    fetchElo(true).then((elo) => {
+      if (!eloGoal || elo == null) return;
+      if (reached(eloGoal, elo)) { stopEloGoal(`Target reached: Elo ${elo} after ${eloGoal.games} game${eloGoal.games === 1 ? '' : 's'}.`); render(); return; }
+      const oscar = document.querySelector('[data-test="chess-match-button-oscar"]');
+      if (oscar) oscar.click();
+      later(() => {
+        const button = document.querySelector('[data-test="chess-match-play-button"]');
+        if (!eloGoal || !button || !/oscar/i.test(button.textContent)) return;
+        eloGoal.games += 1;
+        chrome.storage.local.set({ eloGoal }).catch(() => {});
+        console.info(TAG, 'ELO_GOAL_GAME', eloGoal.games, 'elo=' + elo, 'goal=' + autoGoalFor(eloGoal));
+        goalBusyUntil = performance.now() + 6000;
+        button.click();
+      }, 600);
+    });
+    return;
+  }
+  if (step === 'go-home') {
+    goalBusyUntil = now + 4000;
+    const home = document.querySelector('[data-test="home-nav"]');
+    if (visible(home)) home.click();
+    else location.assign('/learn');
+  }
+}
+
+/** The Elo goal card: the rating, a target field, and Start or Stop. */
+function eloGoalCard() {
+  const elo = eloNow == null ? 'reading…' : eloNow;
+  if (eloGoal) {
+    return {
+      caption: 'Elo goal', title: `Elo ${elo} → ${eloGoal.target}`,
+      note: `${eloGoal.direction === 'down' ? 'Losing' : 'Winning'} against Oscar, game ${eloGoal.games + 1}. `
+        + 'It keeps going in a background tab; stopping Auto stops it.',
+      actions: [{ id: 'elo-stop', label: 'Stop' }, { id: 'elo-close', label: 'Close', primary: true }],
+    };
+  }
+  return {
+    caption: 'Elo goal', title: `Your Elo: ${elo}`,
+    note: (eloCard.done ? eloCard.done + '\n\n' : '')
+      + 'Plays Oscar again and again with Auto until your Elo reaches the target: on purpose losing to go down, '
+      + 'winning to go up. Each game moves your Elo by about 10–25.'
+      + (eloCard.error ? '\n\n⚠ ' + eloCard.error : ''),
+    inputs: [{ id: 'target', label: 'Target Elo', value: eloCard.typed ?? '', min: ELO_MIN, max: ELO_MAX, step: 10, placeholder: 'e.g. 500' }],
+    actions: [{ id: 'elo-start', label: 'Start', primary: true }, { id: 'elo-close', label: 'Cancel' }],
+  };
 }
 
 /** What the buttons inside dock cards do, by their action id. */
@@ -287,6 +442,10 @@ const ACTIONS = {
   'tour-back': () => { tourStep = Math.max(0, tourStep - 1); },
   'tour-done': () => { tourStep = -1; chrome.storage.local.set({ tourDone: true }).catch(() => {}); },
   'hint-more': () => { if (hintState.fen === observedFen) hintState.step = Math.min(LAST_STEP, hintState.step + 1); },
+  'elo-open': () => { settingsOpen = false; eloCard = { error: '' }; expanded = true; fetchElo(true); },
+  'elo-close': () => { eloCard = null; },
+  'elo-start': (values) => startEloGoal(values.target),
+  'elo-stop': () => stopEloGoal('Elo goal stopped.'),
 };
 const debug = createDebug({
   boardCanvas: () => boardCanvas(),
@@ -759,7 +918,8 @@ function runAuto() {
   if (!auto.enabled()) return;
   choosePromotion();
   const now = performance.now();
-  const foreground = document.visibilityState === 'visible' && onChessPage() && !!boardCanvas();
+  // A hidden tab plays on: pageclock.js keeps Duolingo's game running there while Auto is on.
+  const foreground = onChessPage() && !!boardCanvas();
   const analysis = analyses.get(observedFen);
   const action = auto.next(now, position(), analysis && observedFen, analysis && analysis.tip, foreground);
   if (!action) return;
@@ -778,10 +938,11 @@ function runAuto() {
     render();
   };
   if (action.sourceSelected) destination();
-  else { tap(canvas, action.fromX, action.fromY); setTimeout(destination, 300); }
+  else { tap(canvas, action.fromX, action.fromY); later(destination, 300); }
 }
 
 function toggleAuto() {
+  if (auto.enabled() && eloGoal) stopEloGoal('Elo goal stopped with Auto.');
   if (auto.enabled()) {
     auto.pause('Auto-play stopped · you can play yourself');
     console.info(TAG, 'AUTO_PAUSED');
@@ -819,7 +980,8 @@ function render() {
   // Stepping back shows an earlier card in place of the live one; the status line stays live.
   const nav = infoHistory.nav();
   const shown = infoHistory.viewing ? withPicks(infoHistory.viewing.card) : live.card;
-  const card = tourStep >= 0 ? tourCard(tourStep)
+  const card = eloCard ? eloGoalCard()
+    : tourStep >= 0 ? tourCard(tourStep)
     : practice ? puzzleCard(practice.list[practice.index], { ...practice, total: practice.list.length })
     : settingsOpen ? settingsCard(settings, puzzles.length)
     : shown && nav ? { ...shown, nav: { ...nav, past: !!infoHistory.viewing } } : shown;
@@ -841,7 +1003,28 @@ function render() {
 }
 
 /** What the dock shows: a status line with a coloured dot, and an optional card below it. */
+/** Duolingo's chess home, with its Play button: the dock shows there too, for the Elo goal. */
+function onChessHome() {
+  const play = document.querySelector('[data-test="chess-match-play-button"]');
+  return !!play && play.getClientRects().length > 0;
+}
+
 function viewFor(now, analysis, ready) {
+  if (!onChessPage()) {
+    return {
+      label: eloGoal ? goalLabel(eloGoal, eloNow) : 'Chess home', tone: eloGoal ? (eloGoal.direction === 'down' ? 'red' : 'blue') : 'subtle',
+      card: eloGoal ? { caption: 'Elo goal', note: goalNote || 'Starting the next game against Oscar…' }
+        : { caption: 'Elo goal', note: 'Let Auto play Oscar until your Elo reaches a target you set.', actions: [{ id: 'elo-open', label: '🎯 Elo goal' }] },
+    };
+  }
+  if (eloGoal) {
+    const view = viewForGame(now, analysis, ready);
+    return { ...view, label: goalLabel(eloGoal, eloNow), tone: eloGoal.direction === 'down' ? 'red' : 'blue' };
+  }
+  return viewForGame(now, analysis, ready);
+}
+
+function viewForGame(now, analysis, ready) {
   const side = '';
   const unclear = unreadableSince >= 0 && now - unreadableSince > 4000 && issue
     ? (issue.startsWith('cell=') ? 'Some squares are unclear.' : issue) : '';
@@ -902,7 +1085,11 @@ function viewFor(now, analysis, ready) {
 
   if (learnOn && verdict && verdict.pending) return view(`Grading ${verdict.san}…`, 'purple');
   if (ready) return view(side + 'Your turn', 'green');
-  if (auto.enabled()) return view(side + (myTurn ? 'Auto is thinking…' : 'Auto · opponent’s turn'), 'blue');
+  if (auto.enabled()) {
+    const label = auto.goal === 'lose' ? (myTurn ? 'Auto · losing on purpose' : 'Auto (Lose) · opponent’s turn')
+      : myTurn ? 'Auto is thinking…' : 'Auto · opponent’s turn';
+    return view(side + label, auto.goal === 'lose' ? 'red' : 'blue');
+  }
   if (learnOn) return view(side + (!myTurn ? 'Opponent’s turn' : tipOn ? 'Your turn · finding a hint…' : 'Your turn · guess!'), myTurn ? 'purple' : 'subtle');
   if (tipOn && myTurn) return view(side + 'Thinking…', 'yellow');
   if (tipOn) return view(side + 'Opponent’s turn', 'green');
@@ -1019,6 +1206,8 @@ function retire(reason) {
   reviewCard.destroy();
   debug.destroy();
   document.removeEventListener('visibilitychange', tick);
+  document.removeEventListener('knightlingo-tick', onPageBeat);
+  setPageClock(false);
   window.removeEventListener('resize', render);
   window.removeEventListener('keydown', onShortcut, true);
   window.removeEventListener('scroll', onScroll, true);
@@ -1038,8 +1227,12 @@ function tick() {
   clearTimeout(timer);
   if (!alive()) return;
   const active = onChessPage();
-  dock.setVisible(active && dock.wanted());
-  if (active && document.visibilityState === 'visible') {
+  const home = !active && onChessHome();
+  dock.setVisible((active || home || !!eloGoal || !!eloCard) && dock.wanted());
+  runEloGoal();
+  const hidden = document.visibilityState !== 'visible';
+  setPageClock((active && auto.enabled()) || !!eloGoal);
+  if (active && (!hidden || auto.enabled())) {
     readBoard();
     runAuto();
   } else {
@@ -1047,9 +1240,49 @@ function tick() {
     coordinates.update(null);
     markers.update(null);
   }
-  if (active) render();
+  if (active || home || eloGoal || eloCard) render();
   // A hidden tab reads nothing; look in on it rarely (visibilitychange wakes it at once anyway).
-  timer = setTimeout(tick, document.visibilityState !== 'visible' ? 3000 : auto.enabled() ? 250 : 400);
+  // While Auto plays there, pageclock.js's beat ("knightlingo-tick") wakes it instead: the page's
+  // own timers run only once a second, or once a minute after a while, in a background tab.
+  const playing = auto.enabled() || !!eloGoal;
+  timer = setTimeout(tick, hidden && !playing ? 3000 : playing ? 250 : 400);
+}
+
+/** Tells pageclock.js (in the page's world) whether to keep the game running in a hidden tab. */
+function setPageClock(on) {
+  const root = document.documentElement;
+  if (on && root.dataset.knightlingoAuto !== '1') root.dataset.knightlingoAuto = '1';
+  else if (!on && root.dataset.knightlingoAuto) delete root.dataset.knightlingoAuto;
+}
+
+/**
+ * Runs fn after ms. A hidden tab's timers fire a second late or worse, longer than Auto-play
+ * waits for its second tap, so there the next beats of pageclock.js run it on time instead.
+ */
+const beatJobs = [];
+function later(fn, ms) {
+  if (document.visibilityState === 'visible') { setTimeout(fn, ms); return; }
+  const job = { at: performance.now() + ms, fn, done: false };
+  beatJobs.push(job);
+  // Shown again before a beat came: the timer takes over.
+  setTimeout(() => runJob(job), ms);
+}
+function runJob(job) {
+  if (job.done) return;
+  job.done = true;
+  beatJobs.splice(beatJobs.indexOf(job), 1);
+  job.fn();
+}
+
+let lastBeat = 0;
+/** A beat of pageclock.js's worker clock: plays on in a hidden tab, at most every 250 ms. */
+function onPageBeat() {
+  for (const job of beatJobs.filter((j) => performance.now() >= j.at)) runJob(job);
+  if (document.visibilityState === 'visible' || !(auto.enabled() || eloGoal)) return;
+  const now = performance.now();
+  if (now - lastBeat < 250) return;
+  lastBeat = now;
+  tick();
 }
 
 function onMessage(message) {
@@ -1058,6 +1291,7 @@ function onMessage(message) {
 function onScroll() { board = null; labelBoard = null; arrow.update(null); coordinates.update(null); markers.update(null); }
 chrome.runtime.onMessage.addListener(onMessage);
 document.addEventListener('visibilitychange', tick);
+document.addEventListener('knightlingo-tick', onPageBeat);
 window.addEventListener('resize', render);
 window.addEventListener('scroll', onScroll, true);
 tick();

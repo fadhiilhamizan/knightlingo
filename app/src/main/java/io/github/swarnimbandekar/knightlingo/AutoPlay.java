@@ -16,6 +16,8 @@ final class AutoPlay {
     private String note = "";
     /** Settings → Auto pause: how long a ready move waits before it is played. */
     long delay;
+    /** Settings → Auto goal: false plays Stockfish's move, true the move that gives the most away. */
+    volatile boolean lose;
     private String readyFen;
     private long readyAt;
 
@@ -89,14 +91,15 @@ final class AutoPlay {
             // The tracker validates legal moves, manual moves and a new game's opening.
             resetMove();
         }
-        if (!position.myTurn() || tip == null || !position.fen().equals(analyzedFen)) {
+        if (!position.myTurn() || !lose && (tip == null || !position.fen().equals(analyzedFen))) {
             return null;
         }
         // The tracker has already confirmed stable legal frames. Act as soon as analysis is ready.
         // Act once analysis is ready and the player's chosen pause has passed.
         if (!position.fen().equals(readyFen)) { readyFen = position.fen(); readyAt = now; }
         if (now - readyAt < delay) return null;
-        move = tip.move();
+        move = lose ? LosingMove.choose(position.fen()) : tip.move();
+        if (move == null) return null;
         return issue(position, now);
     }
 

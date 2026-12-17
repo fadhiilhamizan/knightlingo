@@ -85,6 +85,9 @@ button:focus-visible { outline: 2px solid #1cb0f6; outline-offset: 2px; }
 .choice, .action { all: unset; cursor: pointer; padding: 2px 9px; border-radius: 99px; border: 1px solid #37464f; color: #c4d0d6; font-size: calc(12px * var(--k, 1)); }
 .choice.on { background: #1cb0f6; border-color: #1cb0f6; color: #fff; }
 .help { font-size: calc(11px * var(--k, 1)); color: #93a5ad; margin-top: 2px; }
+.number { box-sizing: border-box; width: 100%; padding: 4px 8px; border-radius: 10px; border: 1px solid #37464f; background: #131f24;
+  color: #fff; font: inherit; font-size: calc(14px * var(--k, 1)); }
+.number:focus { outline: none; border-color: #1cb0f6; }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .action { color: #fff; border-color: #1cb0f6; }
 .action.primary { background: #1cb0f6; }
@@ -201,8 +204,25 @@ export function createDock({ onTip, onAuto, onLearn, onReview, onExpand, onSwapS
     const target = event.composedPath().find((node) => node.dataset && (node.dataset.nav || node.dataset.setting || node.dataset.action));
     if (!target || target.hasAttribute('disabled')) return;
     const { nav, setting, value, action } = target.dataset;
-    guard(() => (nav ? onHistory(nav) : setting ? onSetting(setting, JSON.parse(value)) : onAction(action)))(event);
+    guard(() => (nav ? onHistory(nav) : setting ? onSetting(setting, JSON.parse(value)) : sendAction(action)))(event);
   });
+  // Enter in a number field presses the card's main button.
+  body.addEventListener('keydown', (event) => {
+    event.stopPropagation(); // typing here is not for Duolingo's or our own shortcuts
+    if (event.key !== 'Enter') return;
+    const field = event.composedPath().find((node) => node.dataset && node.dataset.input);
+    const primary = field && body.querySelector('.action.primary');
+    if (primary) guard(() => sendAction(primary.dataset.action))(event);
+  });
+  /** A card button; a card with number fields sends their values along. */
+  function sendAction(action) {
+    const values = inputValues();
+    if (Object.keys(values).length) onAction(action, values); else onAction(action);
+  }
+  /** The number fields of the card, by id. */
+  function inputValues() {
+    return Object.fromEntries([...body.querySelectorAll('input[data-input]')].map((input) => [input.dataset.input, input.value]));
+  }
 
   function setWanted(value) {
     wanted = value;
@@ -227,6 +247,11 @@ export function createDock({ onTip, onAuto, onLearn, onReview, onExpand, onSwapS
       ['div', { class: 'choices' }, ...control.choices.map((choice) => ['button', {
         class: 'choice' + (choice.on ? ' on' : ''), 'data-setting': control.key, 'data-value': choice.value, 'aria-pressed': String(!!choice.on) }, choice.label])],
       control.help && ['div', { class: 'help' }, control.help]])],
+    card.inputs && ['div', { class: 'controls' }, ...card.inputs.map((input) => ['label', { class: 'control' },
+      ['div', { class: 'clabel' }, input.label],
+      ['input', { class: 'number', type: 'number', inputmode: 'numeric', 'data-input': input.id, value: input.value ?? '',
+        min: input.min, max: input.max, step: input.step || 1, placeholder: input.placeholder || '' }],
+      input.help && ['div', { class: 'help' }, input.help]])],
     card.actions && card.actions.length > 0 && ['div', { class: 'actions' }, ...card.actions.map((action) =>
       ['button', { class: 'action' + (action.primary ? ' primary' : ''), 'data-action': action.id }, action.label])],
   ];
