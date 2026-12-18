@@ -45,6 +45,17 @@ final class GameTracker {
      */
     private final List<String> history = new ArrayList<>();
     private static final int HISTORY_LIMIT = 600;
+    /**
+     * Whether the game being followed reached its end. Before that, an earlier position on the board
+     * is Duolingo's ‹ › move history: the game stays where it is ({@link #movesBack()}). After it,
+     * it is the game review, which goes back to that position.
+     */
+    private boolean ended;
+    /** How many moves back the board shows while the move history is open, or 0. */
+    private int movesBack;
+    int movesBack() { return movesBack; }
+    /** See {@link #accept}: the first positions count as the move history for this many stable frames. */
+    private static final int BROWSE_START_FRAMES = 20;
     /** The last stable, fully read board, in screen order: pawn steps are measured against it. */
     private char[] lastStable;
     private int lastSelected = -1;
@@ -70,12 +81,29 @@ final class GameTracker {
         pending = raw;
         if (stableCount < 2) { lastEvent = "unstable"; return false; }
         String earlier = board == null ? null : earlierPosition(observation);
+        if (board != null && terminal()) ended = true;
+        // The game's first two positions are left out of earlierPosition, since a new game starts
+        // there too; for a few seconds they are still taken as the move history.
+        if (earlier == null && board != null && !ended && stableCount < BROWSE_START_FRAMES) {
+            for (int i = Math.min(1, history.size() - 2); i >= 0; i--) {
+                if (observation.matches(history.get(i).split(" ")[0], whiteBottom)) { earlier = history.get(i); break; }
+            }
+        }
+        if (earlier != null && !ended && !observation.matches(placement(board), whiteBottom) && findSuccessor(board, observation, whiteBottom) == null) {
+            // Duolingo's ‹ › mid-game: an earlier position is only looked at, not played.
+            movesBack = Math.max(1, history.size() - 1 - history.lastIndexOf(earlier));
+            desync = 0;
+            lastEvent = "history-view";
+            return false;
+        }
+        movesBack = 0;
         if (stableCount == 2 && board != null && observation.certain() && earlier == null
                 && pieceCount(observation.cells()) > pieceCount(placement(board).toCharArray())) {
             // More pieces than the game being followed has left: a new game (a level may start from any
             // position, and with either colour), so nothing from the old one carries over.
             board = null; sideSource = null; against = 0;
             history.clear();
+            ended = false;
         }
         if (weigh(observation, stableCount == 2)) { remember(); return true; }
         if (board != null) {
@@ -129,6 +157,7 @@ final class GameTracker {
                 rebuilt = rebuild(observation, side, true);
             }
             if (rebuilt != null) {
+                if (cold) ended = false;
                 if (cold && sideSource == null) { sideSource = "guess"; against = 0; }
                 board = rebuilt; whiteBottom = side; desync = 0;
                 lastEvent = cold ? "midgame" : "rebuild";
@@ -145,6 +174,7 @@ final class GameTracker {
     private void startFrom(Board start, boolean direction) {
         board = start; whiteBottom = direction; sideSource = "start"; against = 0;
         history.clear();
+        ended = false;
         remember();
     }
 

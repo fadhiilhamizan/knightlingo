@@ -9,7 +9,7 @@ export function createEvalBar() {
   Object.assign(host.style, { position: 'fixed', pointerEvents: 'none', zIndex: '2147483645', display: 'none',
     background: '#131f24', border: '1px solid #37464f', borderRadius: '4px', overflow: 'hidden', boxSizing: 'border-box' });
   const white = document.createElement('div');
-  Object.assign(white.style, { position: 'absolute', left: '0', right: '0', background: '#f1f1f1', transition: 'height .3s, top .3s' });
+  Object.assign(white.style, { position: 'absolute', left: '0', right: '0', background: '#f1f1f1', transition: 'height .45s ease, top .45s ease, width .45s ease, left .45s ease' });
   host.append(white);
   document.documentElement.appendChild(host);
   return {

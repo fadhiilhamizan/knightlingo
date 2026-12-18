@@ -111,10 +111,20 @@ final class LearnSession {
      * (Hint on: {@code wantsOptions}), then the positions graded moves still need. Null when none is due.
      */
     synchronized Request next(String observedFen, boolean reliable, boolean myTurn, boolean terminal, boolean wantsCurrent, boolean wantsOptions) {
+        return next(observedFen, reliable, myTurn, terminal, wantsCurrent, wantsOptions, false);
+    }
+
+    /** {@code wantsLine}: Hint is on, and its arrows show the best line while the opponent thinks. */
+    synchronized Request next(String observedFen, boolean reliable, boolean myTurn, boolean terminal, boolean wantsCurrent, boolean wantsOptions,
+                              boolean wantsLine) {
         if (reliable && myTurn && !terminal && observedFen != null && wantsCurrent && !turnAnalysed(observedFen)) return turnRequest(observedFen);
         if (wantsOptions && reliable && !myTurn && !terminal && observedFen != null) {
             Analysis analysis = analyses.get(observedFen);
             if (analysis == null || analysis.result().lines() == null) return new Request(observedFen, OpponentOptions.LINES);
+        }
+        // The arrows while the opponent thinks need a search of their position even without options.
+        if (wantsLine && !wantsOptions && reliable && !myTurn && !terminal && observedFen != null && !analyses.containsKey(observedFen)) {
+            return new Request(observedFen, 1);
         }
         for (Job job : jobs) {
             if (!analyses.containsKey(job.step().before())) return new Request(job.step().before(), 1);

@@ -21,6 +21,7 @@ export function createArrow() {
     destroy() { svg.remove(); },
     update(state) {
       if (!state) { svg.style.display = 'none'; drawn = ''; return; }
+      if (state.waiting) { drawLine(state); return; }
       const { board, tip } = state;
       const ahead = state.line && state.line.length > 1 ? state.line : null; // the hint's moves ahead, numbered
       const cell = board.size / 8;
@@ -59,6 +60,31 @@ export function createArrow() {
       mount(svg, shapes);
     },
   };
+
+  /**
+   * While the opponent thinks: only the line ahead, every move numbered from 1 (their likely
+   * reply, dashed red), with no target square or ring, so it reads as a forecast and not a hint.
+   */
+  function drawLine({ board, line }) {
+    const cell = board.size / 8;
+    const x = (file) => board.left + ((board.whiteBottom ? file.charCodeAt(0) - 97 : 104 - file.charCodeAt(0)) + 0.5) * cell;
+    const y = (rank) => board.top + ((board.whiteBottom ? 56 - rank.charCodeAt(0) : rank.charCodeAt(0) - 49) + 0.5) * cell;
+    const segments = line.map((move) => ({ sx: x(move.uci[0]), sy: y(move.uci[1]), ex: x(move.uci[2]), ey: y(move.uci[3]) }));
+    const key = ['waiting', board.left, board.top, board.size, board.whiteBottom, line.map((move) => move.uci).join(), LINE_COLORS.mine]
+      .map((v) => (typeof v === 'number' ? v.toFixed(1) : v)).join();
+    svg.style.display = '';
+    if (key === drawn) return;
+    drawn = key;
+    const discs = discSpots(segments, cell);
+    const shapes = [];
+    for (let i = segments.length - 1; i >= 0; i--) {
+      const move = line[i], s = segments[i];
+      const tint = move.mine ? (move.capture ? LINE_COLORS.capture : LINE_COLORS.mine) : LINE_COLORS.theirs;
+      const fade = Math.max(0.55, 1 - (move.n - 1) * 0.1);
+      shapes.push(...arrowShapes(s.sx, s.sy, s.ex, s.ey, cell, tint, i === 0 ? 0.11 : 0.09, fade, move.n, discs[i], !move.mine));
+    }
+    mount(svg, shapes);
+  }
 }
 
 /**

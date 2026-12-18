@@ -19,6 +19,14 @@ const MIN_SIDE_LEAD = 1;
  * the other edge counts 2 (pawns never move backwards), a piece the player picks up counts 1.
  */
 const SIDE_FLIP_VOTES = 2;
+/**
+ * Duolingo's ‹ › buttons show earlier positions of the game. One of those on the board is not
+ * followed as a move: the game stays where it is. The very first position is the exception after
+ * this many stable frames (several seconds): a new game also begins from it.
+ */
+const BROWSE_START_FRAMES = 20;
+/** Earlier positions kept for recognising them. */
+const PAST_LIMIT = 400;
 const START = new Chess().fen();
 const placement = (fen) => fen.split(' ')[0];
 
@@ -38,6 +46,9 @@ export class GameTracker {
     this.desync = 0;
     /** How the last frame was handled, for debug captures. */
     this.lastEvent = 'none';
+    /** The game's earlier positions (FEN), oldest first; and which one is on screen, or -1. */
+    this.past = [];
+    this.browsing = -1;
     if (savedFen) {
       try { this.board = new Chess(savedFen); } catch { this.board = null; }
     }
@@ -49,11 +60,13 @@ export class GameTracker {
     this.stableCount = raw === this.pending ? this.stableCount + 1 : 1;
     this.pending = raw;
     if (this.stableCount < 2) { this.lastEvent = 'unstable'; return false; }
+    if (this.browsingPast(observation)) return false;
+    this.browsing = -1;
     if (this.stableCount === 2) {
       if (this.board && observation.certain() && pieceCount(observation.cells) > pieceCount(placementCells(this.board))) {
         // More pieces than the game being followed has left: a new game (a level may start from any
         // position, and with either colour), so nothing from the old one carries over.
-        this.board = null; this.sideSource = null; this.against = 0;
+        this.board = null; this.sideSource = null; this.against = 0; this.past = [];
       }
     }
     if (this.weigh(observation, this.stableCount === 2)) return true;
@@ -65,7 +78,7 @@ export class GameTracker {
         // played (Duolingo shows it so after a tap it did not take). Keep the position as it was.
         this.desync = 0; this.lastEvent = 'held'; return true;
       }
-      if (matched) { this.board = new Chess(matched); this.desync = 0; this.lastEvent = 'successor'; return true; }
+      if (matched) { this.remember(); this.board = new Chess(matched); this.desync = 0; this.lastEvent = 'successor'; return true; }
     }
     // Starting or rebuilding a game needs every square; a partial read only follows legal moves.
     // Connecting mid-game (a puzzle, a reloaded tab) has no moves to follow: once the board has
@@ -103,6 +116,7 @@ export class GameTracker {
       }
       if (rebuilt) {
         if (cold && !this.sideSource) { this.sideSource = 'guess'; this.against = 0; }
+        if (cold) this.past = []; else this.remember();
         this.board = rebuilt; this.whiteBottom = whiteBottom; this.desync = 0;
         this.lastEvent = cold ? 'midgame' : 'rebuild';
         return true;
@@ -115,7 +129,37 @@ export class GameTracker {
 
   startFrom(board, whiteBottom) {
     this.board = board; this.whiteBottom = whiteBottom; this.sideSource = 'start'; this.against = 0;
+    this.past = board.history().length ? [START] : [];
   }
+
+  /** Keeps the position being left among the game's earlier positions. */
+  remember() {
+    if (!this.board) return;
+    this.past.push(this.board.fen());
+    if (this.past.length > PAST_LIMIT) this.past.shift();
+  }
+
+  /**
+   * True when the board shows one of this game's earlier positions (Duolingo's ‹ › move history)
+   * rather than the position being followed or a move from it: the game is kept as it is.
+   */
+  browsingPast(observation) {
+    if (!this.board || !this.past.length) return false;
+    if (observation.matches(placement(this.board.fen()), this.whiteBottom)) return false;
+    let index = -1;
+    for (let i = this.past.length - 1; i >= 0; i--) {
+      if (observation.matches(placement(this.past[i]), this.whiteBottom)) { index = i; break; }
+    }
+    if (index < 0 || findSuccessor(this.board, observation, this.whiteBottom)) return false;
+    if (index === 0 && placement(this.past[0]) === placement(START) && this.stableCount >= BROWSE_START_FRAMES) return false;
+    this.browsing = index;
+    this.desync = 0;
+    this.lastEvent = 'history';
+    return true;
+  }
+
+  /** How many moves back from the game's position the board shows, or 0 when it shows the game. */
+  movesBack() { return this.browsing < 0 ? 0 : this.past.length - this.browsing; }
 
   /**
    * The player says which colour is theirs. The position is rebuilt from the board now on screen
@@ -127,6 +171,8 @@ export class GameTracker {
     this.against = 0;
     this.desync = 0;
     this.board = observation && observation.certain() ? rebuild(observation, whiteBottom, true) : null;
+    this.past = [];
+    this.browsing = -1;
     this.lastEvent = 'manual';
     return !!this.board;
   }
@@ -166,6 +212,7 @@ export class GameTracker {
     this.against = 0;
     this.desync = 0;
     this.board = observation.certain() ? rebuild(observation, this.whiteBottom, true) : null;
+    this.past = [];
     this.lastEvent = 'side-fixed';
     return !!this.board;
   }

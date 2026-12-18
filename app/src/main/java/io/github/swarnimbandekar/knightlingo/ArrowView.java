@@ -46,6 +46,20 @@ final class ArrowView extends View {
         invalidate();
     }
 
+    /**
+     * While the opponent thinks: only the line ahead, every move numbered from 1 (their likely reply
+     * first, red and dashed), with no target square or ring. An empty line hides it.
+     */
+    void waiting(BoardVision.Observation board, boolean whiteBottom, java.util.List<Coach.LineMove> line) {
+        this.line = line == null ? java.util.List.of() : line;
+        this.fromOnly = false;
+        this.board = line == null || line.isEmpty() ? null : board;
+        this.move = null;
+        this.capture = false;
+        this.whiteBottom = whiteBottom;
+        invalidate();
+    }
+
     /** Shows a–h and 1–8 on this board (screen coordinates), or hides them with null. */
     void labels(BoardVision.Observation board, boolean whiteBottom) {
         boolean same = board == null ? labelBoard == null : labelBoard != null && labelWhiteBottom == whiteBottom
@@ -73,8 +87,12 @@ final class ArrowView extends View {
         evalBoard = board;
         evalShare = whiteShare;
         evalText = text;
+        if (whiteShare == null) shownShare = null;
+        else if (shownShare == null) shownShare = whiteShare;
         invalidate();
     }
+    /** The share drawn now: it slides toward evalShare rather than jumping. */
+    private Float shownShare;
 
     /** White's share of the bar for a score from White's side: about 0.9 at +4 pawns, as Lichess draws it. */
     static float whiteShare(StockfishEngine.Score white) {
@@ -96,7 +114,12 @@ final class ArrowView extends View {
         float left = evalBoard.left() - location[0], right = left + evalBoard.size();
         float bottom = evalBoard.top() - location[1] - Ui.dp(getContext(), 3), top = bottom - height;
         if (top < 0) return; // no room above the board
-        float split = left + (right - left) * evalShare;
+        float target = evalShare, now = shownShare == null ? target : shownShare;
+        // Ease about a sixth of the way each frame: a smooth slide of a few hundred milliseconds.
+        now = Math.abs(target - now) < .002f ? target : now + (target - now) * .16f;
+        shownShare = now;
+        if (now != target) postInvalidateOnAnimation();
+        float split = left + (right - left) * now;
         paint.setPathEffect(null);
         paint.setStyle(Paint.Style.FILL);
         paint.setAlpha(255);
@@ -108,7 +131,7 @@ final class ArrowView extends View {
             labelPaint.setStyle(Paint.Style.FILL);
             labelPaint.setTypeface(Ui.weight(800));
             labelPaint.setTextSize(height * .8f);
-            boolean whiteAhead = evalShare >= .5f;
+            boolean whiteAhead = now >= .5f;
             labelPaint.setTextAlign(whiteAhead ? Paint.Align.LEFT : Paint.Align.RIGHT);
             labelPaint.setColor(whiteAhead ? 0xff302e2b : 0xfff0f0f0);
             canvas.drawText(evalText, whiteAhead ? left + height * .3f : right - height * .3f, bottom - height * .2f, labelPaint);
@@ -141,6 +164,7 @@ final class ArrowView extends View {
                 canvas.drawText(label.text(), label.x() - location[0], label.y() - location[1], labelPaint);
             }
         }
+        if (board != null && move == null && !line.isEmpty()) { drawWaiting(canvas); return; }
         if (board == null || move == null || move.length() < 4) return;
         float cell = board.size() / 8f;
         float startX = x(move.charAt(0), cell) - location[0];
@@ -270,6 +294,24 @@ final class ArrowView extends View {
         labelPaint.setTextAlign(Paint.Align.CENTER);
         Paint.FontMetrics metrics = labelPaint.getFontMetrics();
         canvas.drawText(String.valueOf(n), bx, by - (metrics.ascent + metrics.descent) / 2, labelPaint);
+    }
+
+    private void drawWaiting(Canvas canvas) {
+        float cell = board.size() / 8f;
+        float[][] segments = new float[line.size()][];
+        for (int i = 0; i < line.size(); i++) {
+            String uci = line.get(i).uci();
+            segments[i] = new float[]{x(uci.charAt(0), cell) - location[0], y(uci.charAt(1), cell) - location[1],
+                    x(uci.charAt(2), cell) - location[0], y(uci.charAt(3), cell) - location[1]};
+        }
+        float[][] discs = discSpots(segments, cell);
+        for (int i = line.size() - 1; i >= 0; i--) {
+            Coach.LineMove next = line.get(i);
+            float[] s = segments[i];
+            int tint = next.mine() ? (next.capture() ? Ui.moveCapture : Ui.moveMine) : Ui.moveTheirs;
+            int alpha = Math.round(255 * Math.max(.55f, 1 - (next.n() - 1) * .1f));
+            drawArrow(canvas, s[0], s[1], s[2], s[3], cell, tint, i == 0 ? .11f : .09f, alpha, next.n(), discs[i], !next.mine());
+        }
     }
 
     private float x(char file, float cell) { return board.left() + ((whiteBottom ? file - 'a' : 'h' - file) + .5f) * cell; }

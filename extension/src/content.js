@@ -130,6 +130,15 @@ let puzzles = [];
 let stats = emptyStats();
 /** True once this game is counted in the stats. */
 let gameCounted = false;
+/** How many moves back Duolingo's move history shows (its ‹ › buttons), or 0 for the game itself. */
+let browsingBack = 0;
+/** The hint last drawn on the player's turn, {fen, variation}: its line goes on while the opponent thinks. */
+let lastHint = null;
+/** The arrows last drawn and when, held for a moment while the board is re-read (a piece sliding). */
+let lastArrows = null;
+let lastArrowsAt = 0;
+const ARROW_HOLD_MS = 1500;
+
 /** The puzzle being practised: {list, index, selected, tries, result}, or null. */
 let practice = null;
 /** The last games, newest first, for the review's list of past games (games.js); stored. */
@@ -657,6 +666,17 @@ function readBoard() {
     labelSeenAt = now;
   }
   diagnose(observation, now);
+  const wasBrowsing = browsingBack;
+  browsingBack = !reliable && tracker.lastEvent === 'history' ? tracker.movesBack() : 0;
+  if (browsingBack !== wasBrowsing) console.info(TAG, 'MOVE_HISTORY', browsingBack ? browsingBack + ' back' : 'live');
+  if (browsingBack) {
+    // Duolingo's ‹ › show an earlier position: nothing is read from it, and the game stays as it was.
+    unreadableSince = -1;
+    board = null;
+    issue = '';
+    coachStatus = 'Viewing an earlier move';
+    return;
+  }
   if (!reliable) {
     if (unreadableSince < 0) unreadableSince = now;
     board = null;
@@ -870,6 +890,8 @@ function wantsOptions() {
 function wantedAnalysis() {
   if (reliable && myTurn && !terminal && observedFen && (tipOn || learnOn || auto.enabled()) && !turnAnalysed()) return { fen: observedFen, multipv: 1, turn: true };
   if (wantsOptions()) return { fen: observedFen, multipv: Math.min(OPTION_LINES, settings.optionLines) };
+  // The arrows while the opponent thinks need a search of their position even without options.
+  if (tipOn && reliable && !myTurn && !terminal && observedFen && !analyses.has(observedFen)) return { fen: observedFen, multipv: 1 };
   for (const job of jobs) {
     if (!analyses.has(job.before)) return { fen: job.before, multipv: 1 };
     if (!job.terminal && !analyses.has(job.after)) return { fen: job.after, multipv: 1 };
@@ -1058,8 +1080,21 @@ function render() {
     settingsOn: settingsOpen, textSize: settings.textSize });
   // A step-by-step hint's first step rings only the piece to move.
   const step = ready ? currentHintStep(analysis) : null;
-  arrow.update(ready ? { board, tip: step && !step.showArrow ? { ...analysis.tip, fromOnly: true } : analysis.tip,
-    line: step ? null : hintLine(analysis) } : null);
+  let arrows = null;
+  if (ready) {
+    arrows = { board, tip: step && !step.showArrow ? { ...analysis.tip, fromOnly: true } : analysis.tip, line: step ? null : hintLine(analysis) };
+    if (!step && analysis.result.variation) lastHint = { fen: observedFen, variation: analysis.result.variation };
+  } else if (hinted && reliable && fresh && board && !myTurn && !terminal && !gameOver && !browsingBack) {
+    // While the opponent thinks: the best line from here, their likely reply first (dashed).
+    const line = waitingLine();
+    if (line.length) arrows = { board, line, waiting: true };
+  }
+  if (arrows) { lastArrows = arrows; lastArrowsAt = now; }
+  else if (lastArrows && hinted && !reliable && !browsingBack && now - lastArrowsAt < ARROW_HOLD_MS && labelBoard) {
+    // The board is being re-read (a piece is sliding): keep the arrows rather than blink.
+    arrows = { ...lastArrows, board: { ...lastArrows.board, ...labelBoard } };
+  } else lastArrows = null;
+  arrow.update(arrows);
   // a–h and 1–8 on the board, which Duolingo leaves out, so the squares named in hints can be found.
   const boardInView = labelBoard && now - labelSeenAt < LABEL_HOLD_MS && dock.rect();
   coordinates.update(coordsOn && boardInView ? labelBoard : null);
@@ -1069,7 +1104,9 @@ function render() {
   // Settings → Eval bar: Stockfish's view of the game beside the board.
   const scored = analysis && analysis.result && analysis.result.score ? analysis : lastScored;
   if (analysis && analysis.result && analysis.result.score) lastScored = { result: analysis.result, fen: observedFen };
-  evalBar.update(settings.evalBar && boardInView && reliable && scored ? labelBoard : null,
+  // Held through re-reads (a piece sliding) and earlier positions from Duolingo's move history, so it
+  // moves rather than blinks.
+  evalBar.update(settings.evalBar && boardInView && scored ? labelBoard : null,
     scored ? { score: scored.result.score, turn: (scored.fen || observedFen).split(' ')[1] } : null);
 }
 
@@ -1113,6 +1150,11 @@ function viewForGame(now, analysis, ready) {
     if (auto.waitingForNextGame()) return { label: 'Game over', tone: 'blue', card: note('Open a new game to continue.') };
     if (auto.waitingForBoard()) return { label: side + 'Re-reading the board…', tone: 'yellow', card: unclear ? note(unclear) : null };
     if (auto.waitingForMove()) return { label: side + 'Checking the move…', tone: 'yellow', card: null };
+  }
+  if (browsingBack) {
+    return { label: `Viewing an earlier move (${browsingBack} back)`, tone: 'blue',
+      card: note('Duolingo is showing an earlier position. Knightlingo keeps following the game and carries on '
+        + 'when you go forward to the latest move' + (auto.enabled() ? '; Auto-play waits until then.' : '.')) };
   }
   if (lastError) return { label: side + coachStatus, tone: 'red', card: note(lastError) };
   if (!reliable && readBlocked) {
@@ -1245,6 +1287,33 @@ function currentHintStep(analysis) {
 }
 
 /** Settings → Arrows ahead: the best line from the position on screen, numbered move by move. */
+/**
+ * On the opponent's turn, the best line from the position on screen, marked from the player's side:
+ * the engine's own search of it when there is one, else the rest of the hint just played.
+ */
+function waitingLine() {
+  const count = Math.max(2, settings.hintArrows);
+  const fromPlayer = (moves) => moves.map((move) => ({ ...move, mine: !move.mine }));
+  const own = analyses.get(observedFen);
+  if (own && own.result && own.result.variation) {
+    return memo('waiting', observedFen + '|' + count + '|' + own.result.variation,
+      () => fromPlayer(lineAhead(observedFen, own.result.variation, count)));
+  }
+  if (!lastHint) return [];
+  return memo('waiting-hint', observedFen + '|' + count + '|' + lastHint.fen + '|' + lastHint.variation, () => {
+    const [first, ...rest] = lastHint.variation.split(' ').filter(Boolean);
+    let after;
+    try {
+      const board = new Chess(lastHint.fen);
+      board.move({ from: first.slice(0, 2), to: first.slice(2, 4), promotion: first[4] });
+      after = board.fen();
+    } catch { return []; }
+    // Only when the player made the hinted move: otherwise the line no longer applies.
+    if (after.split(' ').slice(0, 4).join(' ') !== observedFen.split(' ').slice(0, 4).join(' ')) return [];
+    return fromPlayer(lineAhead(observedFen, rest.join(' '), count));
+  });
+}
+
 function hintLine(analysis) {
   if (!analysis || !analysis.result || settings.hintArrows <= 1) return [];
   return memo('line', observedFen + '|' + settings.hintArrows + '|' + analysis.result.variation,

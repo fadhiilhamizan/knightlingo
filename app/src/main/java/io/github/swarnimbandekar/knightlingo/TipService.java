@@ -74,6 +74,13 @@ public final class TipService extends Service {
     /** Set on the main thread when the player swaps sides; the vision thread applies it. */
     private volatile boolean swapSideRequested;
     private volatile long boardSeenAt = -1;
+    /** How many moves back Duolingo's move history shows (its ‹ › buttons), or 0 for the game itself. */
+    private volatile int browsingBack;
+    /** The hint last drawn on the player's turn, as {fen, variation}: its line goes on while the opponent thinks. */
+    private String[] lastHint;
+    /** When an arrow was last drawn, so a re-read (a piece sliding) keeps it rather than blinking. */
+    private long arrowDrawnAt = -1;
+    private static final long ARROW_HOLD_MS = 1500;
     /** The board the coordinate labels are drawn on, {left, top, size} on screen, or null when hidden. */
     private volatile float[] labelsShown;
     /** The loose-piece dots drawn: board {left, top, size}, its turn, and the squares; null when none. */
@@ -471,6 +478,16 @@ public final class TipService extends Service {
             Log.i(TAG, "SIDE_SET_BY_PLAYER " + (side ? "White" : "Black"));
         }
         reliable = tracker.accept(observation);
+        int back = reliable ? 0 : tracker.movesBack();
+        if (back != browsingBack) Log.i(TAG, "MOVE_HISTORY " + (back > 0 ? back + " back" : "live"));
+        browsingBack = back;
+        if (back > 0) {
+            // Duolingo's ‹ › show an earlier position: nothing is read from it, and the game stays as it was.
+            unreadableSince = -1;
+            autoPosition = null;
+            main.post(this::showCurrentTip);
+            return;
+        }
         if (!reliable) {
             if (unreadableSince < 0) unreadableSince = observedAt;
             autoPosition = null;
@@ -522,7 +539,7 @@ public final class TipService extends Service {
     private void requestAnalysis() {
         if (!running || SystemClock.elapsedRealtime() < engineRetryAt || !screenOn()) return;
         cancelStaleSearch();
-        LearnSession.Request request = session.next(observedFen, reliable, myTurn, observedTerminal, tipOn || learnOn || autoPlaying, tipOn && optionLines > 0);
+        LearnSession.Request request = session.next(observedFen, reliable, myTurn, observedTerminal, tipOn || learnOn || autoPlaying, tipOn && optionLines > 0, tipOn && !fullDisplay);
         if (request == null || !analyzing.compareAndSet(false, true)) return;
         String fen = request.fen();
         engineWorker.execute(() -> {
@@ -642,6 +659,11 @@ public final class TipService extends Service {
                 auto.waitingForBoard(), auto.waitingForMove(), auto.note(),
                 inputWait, lastError, coachStatus, coachDetail, auto.waitingForBoard() || !reliable ? boardHint(now) : "",
                 wholeScreenDetected, session.hasReview(), cardEnlarged));
+        if (browsingBack > 0) {
+            statusLine = new DockStatus.Shown("Viewing an earlier move (" + browsingBack + " back)",
+                    "Knightlingo keeps following the game and carries on when you go forward to the latest move"
+                            + (auto.enabled() ? "; Auto-play waits until then." : "."), Ui.BLUE);
+        }
         PanelStatus.Text shown = panelStatus.update(now, new PanelStatus.Text(statusLine.label(), statusLine.detail()), waiting || !reliable || !fresh);
         int dot = statusLine.dot();
         ((android.graphics.drawable.GradientDrawable) dotView.getBackground()).setColor(dot);
@@ -747,7 +769,8 @@ public final class TipService extends Service {
         // Settings → Eval bar: Stockfish's view of the game above the board, held while the next position is searched.
         LearnSession.Analysis scored = session.analysis(observedFen);
         if (scored != null && scored.result() != null && scored.result().score() != null) lastScored = scored;
-        BoardVision.Observation evalBoard = settings.on("evalBar") && boardInView && capturedVisible && !wholeScreenDetected && reliable
+        // Held through re-reads (a piece sliding) and Duolingo's move history, so it slides rather than blinks.
+        BoardVision.Observation evalBoard = settings.on("evalBar") && boardInView && capturedVisible && !wholeScreenDetected
                 && lastScored != null ? observedBoard : null;
         if (evalBoard != null) ensureArrow();
         if (arrow != null) {
@@ -756,6 +779,8 @@ public final class TipService extends Service {
             arrow.evalBar(evalBoard, evalBoard == null ? null : ArrowView.whiteShare(white), evalBoard == null ? null : ArrowView.evalWords(white));
         }
         ArrowGuard.Shown drawn = null;
+        List<Coach.LineMove> forecast = !fullDisplay && tipOn && reliable && fresh && !myTurn && !observedTerminal && browsingBack == 0
+                ? waitingLine() : List.of();
         if (ready && !(fullDisplay && arrowSuppressed)) {
             ensureArrow();
             BoardVision.Observation board = observedBoard;
@@ -764,14 +789,54 @@ public final class TipService extends Service {
                 arrow.update(board, analysis.tip(), observedWhiteBottom, step != null && !step.showArrow(),
                         step != null ? List.of() : lineAhead(analysis));
                 drawn = new ArrowGuard.Shown(board.left(), board.top(), board.size(), analysis.tip().move(), observedWhiteBottom);
+                if (step == null && analysis.result() != null && analysis.result().variation() != null) lastHint = new String[]{analysis.fen(), analysis.result().variation()};
+                arrowDrawnAt = now;
             }
-        } else if (arrow != null) arrow.update(null, null, true);
+        } else if (!forecast.isEmpty() && observedBoard != null) {
+            // While the opponent thinks (single-app sharing only, where our arrows are not in the
+            // captured picture): the best line from here, their likely reply first.
+            ensureArrow();
+            if (arrow != null) { arrow.waiting(observedBoard, observedWhiteBottom, forecast); arrowDrawnAt = now; }
+        } else if (arrow != null && !(tipOn && !reliable && !fullDisplay && browsingBack == 0 && arrowDrawnAt >= 0 && now - arrowDrawnAt < ARROW_HOLD_MS)) {
+            // Hidden, unless the board is only being re-read (a piece sliding): then held a moment.
+            arrow.update(null, null, true);
+            arrowDrawnAt = -1;
+        }
         if (!java.util.Objects.equals(drawn, arrowShown)) {
             arrowShown = drawn;
             arrowChangedAt = SystemClock.elapsedRealtime();
         }
         updateAutoButton();
     }
+
+    /**
+     * On the opponent's turn, the best line from the position on screen, marked from the player's
+     * side: the engine's own search of it when there is one, else the rest of the hint just played.
+     */
+    private List<Coach.LineMove> waitingLine() {
+        int count;
+        try { count = Math.max(2, Integer.parseInt(settings.get("hintArrows"))); } catch (NumberFormatException e) { count = 2; }
+        LearnSession.Analysis own = session.analysis(observedFen);
+        String fen = observedFen, variation = null;
+        if (own != null && own.result() != null && own.result().variation() != null) variation = own.result().variation();
+        else if (lastHint != null) {
+            String[] moves = lastHint[1].trim().split(" ");
+            String after = Coach.after(lastHint[0], moves[0]);
+            // Only when the player made the hinted move: otherwise the line no longer applies.
+            if (after != null && GameRecord.key(after).equals(GameRecord.key(fen))) variation = String.join(" ", java.util.Arrays.copyOfRange(moves, 1, moves.length));
+        }
+        if (variation == null || variation.isBlank()) return List.of();
+        String key = fen + "|" + count + "|" + variation;
+        if (!key.equals(waitingKey)) {
+            waitingKey = key;
+            List<Coach.LineMove> flipped = new java.util.ArrayList<>();
+            for (Coach.LineMove move : Coach.lineAhead(fen, variation, count)) flipped.add(new Coach.LineMove(move.n(), move.uci(), move.san(), !move.mine(), move.capture()));
+            waitingMoves = flipped;
+        }
+        return waitingMoves;
+    }
+    private String waitingKey = "";
+    private List<Coach.LineMove> waitingMoves = List.of();
 
     /** After a few seconds without a readable board, say why so a stall is never silent. */
     private String boardHint(long now) {
